@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#060608" />
+  <title>Lyrics renderer — dev harness</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..900&family=Geist+Mono:wght@400..600&family=Instrument+Serif:ital@0;1&display=swap" />
+  <link rel="stylesheet" href="../styles/tokens.css" />
+  <link rel="stylesheet" href="../styles/lyrics.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--stage); color: var(--ink); font-family: var(--font-ui); overflow: hidden; }
+    #lyrics { position: fixed; inset: 0; z-index: 1; }
+    body.with-ui #lyrics { bottom: 0; --lv-badge-bottom: 96px; --lv-return-bottom: 110px; }
+    #dev {
+      position: fixed; left: 50%; bottom: 16px; translate: -50% 0; z-index: 5;
+      width: min(1100px, calc(100vw - 24px));
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+      padding: 10px 14px; border-radius: 16px;
+      background: var(--veil-strong); backdrop-filter: var(--blur-veil); -webkit-backdrop-filter: var(--blur-veil);
+      box-shadow: var(--shadow-float); font-size: 12px; color: var(--ink-2);
+    }
+    #dev[hidden] { display: none; }
+    #dev label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    #dev button, #dev select {
+      font: 500 12px/1 var(--font-ui); color: var(--ink); background: rgb(255 255 255 / 0.08);
+      border: 0; border-radius: 999px; padding: 7px 11px; cursor: pointer;
+    }
+    #dev button.primary { background: var(--accent); color: var(--accent-ink); min-width: 64px; }
+    #dev input[type=range] { accent-color: var(--accent); }
+    #seek { flex: 1 1 280px; }
+    #time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); min-width: 92px; }
+    .sep { width: 1px; height: 18px; background: var(--hairline); }
+  </style>
+</head>
+<body>
+  <div id="bg"></div>
+  <div id="lyrics"></div>
+
+  <div id="dev">
+    <button id="play" class="primary">Play</button>
+    <span id="time">0:00.0</span>
+    <input id="seek" type="range" min="0" max="128000" step="100" value="0" aria-label="Seek" />
+    <label>Speed <select id="speed"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.5</option><option>2</option></select></label>
+    <span class="sep"></span>
+    <label>Sync <select id="level"><option>syllable</option><option>word</option><option>line</option><option>none</option></select></label>
+    <label>Status <select id="status"><option>ready</option><option>loading</option><option>missing</option><option>error</option><option>idle</option></select></label>
+    <label>Art <select id="art"><option value="1">Ember</option><option value="2">Tide</option><option value="3">Mono</option><option value="0">None</option></select></label>
+    <span class="sep"></span>
+    <label><input id="stage" type="checkbox" /> Stage</label>
+    <label><input id="tr" type="checkbox" checked /> Translation</label>
+    <label><input id="rom" type="checkbox" checked /> Romanization</label>
+    <label><input id="rm" type="checkbox" /> Reduce motion</label>
+    <label>Size <input id="scale" type="range" min="0.7" max="1.4" step="0.05" value="1" /></label>
+    <span class="sep"></span>
+    <label>Offset <button id="offm">−100</button><span id="off" style="font-family:var(--font-mono);min-width:52px;text-align:center">0ms</span><button id="offp">+100</button></label>
+  </div>
+
+  <script type="module">
+    import { PlaybackClock } from '../src/playback/clock.js';
+    import { createStore, DEFAULT_PREFS } from '../src/core/store.js';
+    import { bus } from '../src/core/bus.js';
+    import { formatTime } from '../src/core/util.js';
+    import { createLyricsView } from '../src/ui/lyrics-view.js';
+    import { createBackground } from '../src/ui/background.js';
+    import { fixture, DURATION_MS } from './fixtures/paper-lanterns.js';
+    import { makeArt } from './fixtures/art.js';
+
+    const q = new URLSearchParams(location.search);
+    const $ = (id) => document.getElementById(id);
+
+    // ---- fake player: an authoritative position that samples into a real PlaybackClock
+    const clock = new PlaybackClock();
+    let playing = false, rate = Number(q.get('speed') || 1), basePos = 0, baseAt = performance.now();
+    const truth = () => playing ? basePos + (performance.now() - baseAt) * rate : basePos;
+    function setTruth(pos, play) {
+      basePos = Math.max(0, Math.min(DURATION_MS, pos)); baseAt = performance.now(); playing = play;
+    }
+    function sample(force) {
+      clock.sync(truth(), { playing, rate, source: 'demo', force });
+    }
+    function play(v) { setTruth(truth(), v); sample(); bg.setPlaying(v); $('play').textContent = v ? 'Pause' : 'Play'; }
+    function seek(ms) { setTruth(ms, playing); sample(true); }
+    setInterval(() => { if (playing) { if (truth() >= DURATION_MS) { setTruth(0, true); sample(true); } else sample(); } }, 500);
+
+    // ---- store with prefs
+    const store = createStore({
+      prefs: { ...DEFAULT_PREFS,
+        showTranslation: q.get('tr') !== '0', showRomanization: q.get('rom') !== '0',
+        reduceMotion: q.get('rm') === '1', lyricsScale: Number(q.get('scale') || 1) },
+    });
+
+    // ---- mount
+    const bg = createBackground({ mount: $('bg') });
+    const view = createLyricsView({ mount: $('lyrics'), clock, store });
+    window.__view = view; window.__clock = clock; window.__bg = bg; window.__store = store;
+
+    let lyrics = null;
+    function load() {
+      const level = $('level').value;
+      const status = $('status').value;
+      lyrics = status === 'ready' ? fixture(level) : null;
+      if (lyrics) lyrics.offsetMs = offset;
+      view.setLyrics(lyrics, { status });
+    }
+
+    // ---- controls
+    let offset = Number(q.get('offset') || 0);
+    $('level').value = q.get('level') || 'syllable';
+    $('status').value = q.get('status') || 'ready';
+    $('art').value = q.get('art') ?? '1';
+    $('stage').checked = q.get('stage') === '1';
+    $('tr').checked = q.get('tr') !== '0';
+    $('rom').checked = q.get('rom') !== '0';
+    $('rm').checked = q.get('rm') === '1';
+    $('scale').value = q.get('scale') || '1';
+    $('off').textContent = `${offset}ms`;
+    if (q.get('ui') === '0') $('dev').hidden = true; else document.body.classList.add('with-ui');
+
+    const setArt = async () => {
+      const v = $('art').value;
+      bg.setArtwork(v === '0' ? null : /^https?:/.test(v) ? v : await makeArt(Number(v)));
+    };
+    if (/^https?:/.test(q.get('art') || '')) {
+      const o = document.createElement('option'); o.value = q.get('art'); o.textContent = 'URL'; $('art').append(o); $('art').value = q.get('art');
+    }
+
+    $('play').onclick = () => play(!playing);
+    $('seek').oninput = (e) => seek(Number(e.target.value));
+    $('speed').value = String(rate);
+    $('speed').onchange = (e) => { setTruth(truth(), playing); rate = Number(e.target.value); sample(); };
+    $('level').onchange = load;
+    $('status').onchange = load;
+    $('art').onchange = setArt;
+    $('stage').onchange = (e) => view.setStageMode(e.target.checked);
+    const pref = (k, v) => store.update('prefs', { [k]: v });
+    $('tr').onchange = (e) => pref('showTranslation', e.target.checked);
+    $('rom').onchange = (e) => pref('showRomanization', e.target.checked);
+    $('rm').onchange = (e) => pref('reduceMotion', e.target.checked);
+    $('scale').oninput = (e) => pref('lyricsScale', Number(e.target.value));
+    const nudge = (d) => { offset += d; $('off').textContent = `${offset}ms`; if (lyrics) lyrics.offsetMs = offset; };
+    $('offm').onclick = () => nudge(-100);
+    $('offp').onclick = () => nudge(100);
+    bus.on('seek', ({ positionMs }) => seek(positionMs));
+    addEventListener('keydown', (e) => {
+      if (e.target.closest('input,select')) return;
+      if (e.code === 'Space') { e.preventDefault(); play(!playing); }
+      if (e.code === 'ArrowRight') seek(truth() + 5000);
+      if (e.code === 'ArrowLeft') seek(truth() - 5000);
+      if (e.key === 's') { $('stage').checked = !$('stage').checked; view.setStageMode($('stage').checked); }
+    });
+
+    (function ui() {
+      const t = clock.now();
+      $('time').textContent = `${formatTime(t)}.${Math.floor((t % 1000) / 100)}`;
+      if (document.activeElement !== $('seek')) $('seek').value = String(t);
+      requestAnimationFrame(ui);
+    })();
+
+    // ---- go
+    view.setStageMode($('stage').checked);
+    load();
+    await setArt();
+    setTruth(Number(q.get('t') || 0), false);
+    sample(true);
+    if (q.get('play') !== '0') play(true);
+  </script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word" xml:lang="en">
+  <head>
+    <metadata>
+      <ttm:agent type="person" xml:id="v1"/>
+      <ttm:agent type="person" xml:id="v2"/>
+      <ttm:agent type="group" xml:id="v1000"/>
+      <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal" leadingSilence="0.240">
+        <translations>
+          <translation type="replacement" xml:lang="en-US">
+            <text for="L1">Replacement text</text>
+          </translation>
+          <translation type="subtitle" xml:lang="es">
+            <text for="L1">Línea inventada</text>
+            <text for="L2">Otra línea</text>
+          </translation>
+        </translations>
+        <songwriters>
+          <songwriter>Test Writer</songwriter>
+          <songwriter>Second &amp; Writer</songwriter>
+        </songwriters>
+      </iTunesMetadata>
+    </metadata>
+  </head>
+  <body dur="20.000">
+    <div begin="1.000" end="9.500" itunes:songPart="Verse">
+      <p begin="1.000" end="4.000" itunes:key="L1" ttm:agent="v1">
+        <span begin="1.000" end="1.400">Made </span>
+        <span begin="1.400" end="1.800">up </span>
+        <span begin="1.800" end="2.300">ex</span>
+        <span begin="2.300" end="2.900">ample </span>
+        <span begin="2.900" end="3.500">line</span>
+        <span ttm:role="x-bg">
+          <span begin="3.500" end="3.900">(echo </span>
+          <span begin="3.900" end="4.600">here)</span>
+        </span>
+      </p>
+      <p begin="5.000" end="7.000" itunes:key="L2" ttm:agent="v2">
+        <span begin="5.000" end="6.000">Second </span>
+        <span begin="6.000" end="7.000">voice</span>
+      </p>
+      <p begin="8.000" end="9.500" itunes:key="L3" ttm:agent="v1000">
+        <span begin="8.000" end="8.700">All </span>
+        <span begin="8.700" end="9.500">together</span>
+      </p>
+    </div>
+  </body>
+</tt>

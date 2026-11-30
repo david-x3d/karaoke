@@ -1,0 +1,11 @@
+{
+  "name": "karaoke",
+  "private": true,
+  "type": "module",
+  "description": "Cinematic karaoke for Spotify Premium with syllable-synced lyrics.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/"
+  },
+  "engines": { "node": ">=18" }
+}

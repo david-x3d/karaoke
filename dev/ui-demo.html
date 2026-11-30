@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#060608" />
+  <title>Karaoke – UI test harness</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..900&family=Geist+Mono:wght@400..600&family=Instrument+Serif:ital@0;1&display=swap" />
+  <link rel="stylesheet" href="../styles/tokens.css" />
+  <link rel="stylesheet" href="../styles/base.css" />
+  <link rel="stylesheet" href="../styles/app.css" />
+  <style>
+    /* Demo-only ambient stage lyrics preview (real renderer lives in src/ui/lyrics-view.js) */
+    .demo-lyrics-stage {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 110px clamp(24px, 9vw, 180px) 136px;
+      gap: clamp(16px, 2.4vh, 30px);
+      pointer-events: none;
+    }
+    .demo-lyric-line {
+      font-family: var(--font-lyric);
+      font-size: var(--fs-lyric);
+      font-weight: var(--weight-lyric);
+      line-height: var(--lh-lyric);
+      letter-spacing: var(--tracking-lyric);
+      color: var(--ink-4);
+      max-width: 24ch;
+      transition: color 300ms var(--ease-out), transform 400ms var(--ease-out);
+    }
+    body.is-stage .demo-lyric-line {
+      font-size: var(--fs-lyric-stage);
+    }
+    .demo-lyric-line.is-past {
+      color: rgb(246 244 241 / 0.16);
+      filter: blur(0.6px);
+    }
+    .demo-lyric-line.is-active {
+      color: var(--ink);
+      text-shadow: 0 0 36px color-mix(in srgb, var(--glow) 60%, transparent);
+    }
+    .demo-lyric-line .sung {
+      color: var(--ink);
+      text-shadow: 0 0 32px color-mix(in srgb, var(--glow) 72%, transparent);
+    }
+    .demo-lyric-line .unsung {
+      color: var(--ink-4);
+      text-shadow: none;
+    }
+    body:not(.has-track) .demo-lyrics-stage {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="bg" aria-hidden="true"></div>
+
+  <div id="app">
+    <header id="topbar"></header>
+
+    <main id="stage">
+      <div id="lyrics" aria-live="off">
+        <div class="demo-lyrics-stage">
+          <div class="demo-lyric-line is-past">Lights come up, the room turns warm and bright</div>
+          <div class="demo-lyric-line is-past">We pull the chairs back to the wall</div>
+          <div class="demo-lyric-line is-active">
+            <span class="sung">Lift up your voice until the </span><span class="unsung">ceiling hums along</span>
+          </div>
+          <div class="demo-lyric-line">The first verse wobbles, still nobody looks away</div>
+          <div class="demo-lyric-line">A little high, a little low, we find our tone</div>
+        </div>
+      </div>
+      <div id="hero"></div>
+    </main>
+
+    <aside id="queue-panel"></aside>
+    <footer id="transport"></footer>
+  </div>
+
+  <div id="search-overlay" hidden></div>
+  <div id="interstitial" hidden></div>
+  <div id="dialog-root"></div>
+  <div id="toasts" aria-live="polite"></div>
+
+  <script type="module">
+    import { store } from '../src/core/store.js';
+    import { bus } from '../src/core/bus.js';
+    import { useLang, applyDocumentLang } from '../src/core/i18n.js';
+    import { queue } from '../src/queue/queue.js';
+    import { createShell } from '../src/ui/shell.js';
+    import { createSearch } from '../src/ui/search.js';
+    import { createQueueView } from '../src/ui/queue-view.js';
+    import { createTransport } from '../src/ui/transport.js';
+    import { createStage } from '../src/ui/stage.js';
+    import { createInterstitial } from '../src/ui/interstitial.js';
+    import { createSetup } from '../src/ui/setup.js';
+    import { createSettings } from '../src/ui/settings.js';
+    import { createToasts } from '../src/ui/toast.js';
+    import { MOCK_TRACKS, createMockHarness } from './mock-actions.js';
+
+    const params = new URLSearchParams(location.search);
+    const stateParam = params.get('state') || 'playing';
+    const useUnison = params.get('source') === 'unison';
+    const connectedParam = params.get('connected');
+    // ?lang=xx overrides the language for this page only.
+    useLang(params.get('lang'));
+    applyDocumentLang();
+
+    const { clock, actions, loadEntry } = createMockHarness({ useUnison });
+
+    // Mount all UI modules
+    const toasts = createToasts({ mount: document.getElementById('toasts'), bus });
+    const stage = createStage({ store, clock, actions });
+    const search = createSearch({ mount: document.getElementById('search-overlay'), store, actions });
+    const queueView = createQueueView({ mount: document.getElementById('queue-panel'), store, bus, actions });
+    const transport = createTransport({ mount: document.getElementById('transport'), store, clock, actions });
+    const interstitial = createInterstitial({ mount: document.getElementById('interstitial'), store, actions });
+    const setup = createSetup({ mount: document.getElementById('dialog-root'), store, actions });
+    const settings = createSettings({ mount: document.getElementById('dialog-root'), store, actions });
+    const shell = createShell({ store, bus, clock, actions });
+
+    actions.bindUI({ shell, search, queueView, transport, stage, interstitial, setup, settings, toasts });
+
+    // Seed auth state
+    const isConnected = connectedParam != null ? connectedParam !== '0' : stateParam !== 'setup';
+    if (isConnected) {
+      store.update('auth', {
+        status: 'connected',
+        clientId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+        user: { name: 'Maya Lin', avatar: null, product: 'premium' },
+        error: null,
+      });
+    } else {
+      store.update('auth', {
+        status: 'needs-setup',
+        clientId: null,
+        user: null,
+        error: null,
+      });
+    }
+
+    if (params.get('apple') === 'connected') {
+      store.update('apple', { status: 'connected', storefront: 'us', error: null });
+    }
+
+    function seedPlayingQueue({ startPos = 26_500 } = {}) {
+      store.update('queue', { current: null, upcoming: [], history: [] });
+      const hist1 = queue.add(MOCK_TRACKS[8], { mode: 'now', singer: 'Sam' });
+      const cur = queue.add(MOCK_TRACKS[0], { mode: 'now', singer: 'Anna' });
+      queue.add(MOCK_TRACKS[1], { mode: 'end', singer: 'Leo' });
+      queue.add(MOCK_TRACKS[2], { mode: 'end', singer: 'Maya' });
+      queue.add(MOCK_TRACKS[3], { mode: 'end', singer: 'Jordan' });
+      queue.add(MOCK_TRACKS[5], { mode: 'end', singer: 'Anna & Leo' });
+      loadEntry(cur, { startPos, autoplay: true });
+      return { cur, hist1 };
+    }
+
+    // Apply requested demo state
+    switch (stateParam) {
+      case 'empty': {
+        store.update('queue', { current: null, upcoming: [], history: [] });
+        loadEntry(null);
+        break;
+      }
+      case 'empty-queued': {
+        store.update('queue', { current: null, upcoming: [], history: [] });
+        queue.add(MOCK_TRACKS[0], { mode: 'end', singer: 'Anna' });
+        queue.add(MOCK_TRACKS[1], { mode: 'end', singer: 'Leo' });
+        loadEntry(null);
+        break;
+      }
+      case 'playing': {
+        seedPlayingQueue();
+        break;
+      }
+      case 'search': {
+        seedPlayingQueue();
+        search.open(params.get('q') ?? 'queen');
+        break;
+      }
+      case 'queue': {
+        seedPlayingQueue();
+        queueView.open();
+        break;
+      }
+      case 'setup': {
+        store.update('queue', { current: null, upcoming: [], history: [] });
+        loadEntry(null);
+        setup.open();
+        break;
+      }
+      case 'settings': {
+        seedPlayingQueue();
+        settings.open();
+        if (params.get('scroll') === 'apple') {
+          requestAnimationFrame(() => {
+            const body = document.querySelector('.settings-dialog .dialog-body');
+            if (body) body.scrollTop = 420;
+            const det = document.querySelector('.apple-howto');
+            if (det && params.get('howto') === '1') det.open = true;
+          });
+        }
+        break;
+      }
+      case 'interstitial': {
+        seedPlayingQueue();
+        const nextUp = store.get().queue.upcoming[0];
+        store.update('ui', {
+          interstitial: {
+            entry: nextUp,
+            endsAt: Date.now() + 5400,
+          },
+        });
+        break;
+      }
+      case 'stage': {
+        // Position within last 20s so the Up-Next corner ticker is visible!
+        seedPlayingQueue({ startPos: MOCK_TRACKS[0].durationMs - 18_000 });
+        store.update('ui', { stage: true, idle: true });
+        break;
+      }
+      default: {
+        seedPlayingQueue();
+      }
+    }
+  </script>
+</body>
+</html>

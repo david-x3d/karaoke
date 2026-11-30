@@ -1,0 +1,558 @@
+/* ==========================================================================
+   Lyrics renderer (src/ui/lyrics-view.js) + ambient background (src/ui/background.js)
+   "Cinematic stage": huge, tight, heavy type flush to a generous gutter; sung
+   text glows to full ink; depth of field around the active line.
+   Only transform/opacity/filter animate. Per-frame JS writes a few custom
+   properties on the units of the active line(s) only.
+   ========================================================================== */
+
+/* Palette variables crossfade smoothly between songs */
+@property --light-1 { syntax: '<color>'; inherits: true; initial-value: #ff4f7b; }
+@property --light-2 { syntax: '<color>'; inherits: true; initial-value: #7b5cff; }
+@property --light-3 { syntax: '<color>'; inherits: true; initial-value: #19c3b0; }
+@property --accent { syntax: '<color>'; inherits: true; initial-value: #ff4f7b; }
+@property --accent-ink { syntax: '<color>'; inherits: true; initial-value: #0b0b0f; }
+
+:root {
+  transition: --light-1 1.6s var(--ease-in-out), --light-2 1.6s var(--ease-in-out),
+    --light-3 1.6s var(--ease-in-out), --accent 1.6s var(--ease-in-out), --accent-ink 1.6s var(--ease-in-out);
+}
+
+/* ---------------------------------------------------------------------------
+   Root
+   --------------------------------------------------------------------------- */
+.lv {
+  --lv-sung: var(--ink);
+  --lv-unsung: rgb(246 244 241 / 0.27);   /* ≈ --ink-4, a hair brighter for reading ahead */
+  --lv-feather: 0.42em;                   /* softness of the wipe edge */
+  --lv-lift: -0.032em;                    /* sung units rise ~2px */
+  --lv-gutter: max(var(--gutter), 5.5vw);
+  --lv-move: 860ms;                       /* line scroll (springy) */
+  --lv-measure: 19em;                     /* max line length */
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  font-family: var(--font-lyric);
+  font-size: var(--fs-lyric);
+  font-weight: var(--weight-lyric);
+  letter-spacing: var(--tracking-lyric);
+  line-height: var(--lh-lyric);
+  color: var(--ink);
+  font-kerning: normal;
+  font-feature-settings: "ss01" 0;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-wrap: anywhere;
+  -webkit-tap-highlight-color: transparent;
+}
+.lv[data-status="idle"] { display: none; }
+.lv--synced { user-select: none; -webkit-user-select: none; touch-action: pan-x pinch-zoom; overscroll-behavior: contain; }
+
+.lv-col { position: absolute; inset: 0; }
+
+/* ---------------------------------------------------------------------------
+   Items (lines, gaps, footer) — absolutely positioned, moved via `translate`
+   --------------------------------------------------------------------------- */
+.lv-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 0.2em var(--lv-gutter);
+  translate: 0 110vh;
+  scale: 0.965;
+  transform-origin: var(--lv-gutter) 50%;
+  transition:
+    translate var(--lv-move) var(--ease-soft-spring) var(--lv-delay, 0ms),
+    scale var(--lv-move) var(--ease-out) var(--lv-delay, 0ms),
+    opacity 640ms var(--ease-out),
+    filter 640ms var(--ease-out);
+  backface-visibility: hidden;
+}
+.lv-item.is-end { transform-origin: calc(100% - var(--lv-gutter)) 50%; }
+.lv-item.is-off { visibility: hidden; transition: none; }
+
+/* Depth of field: distance (in lines) from the focused line */
+.lv-item[data-d="-4"] { opacity: 0.1;  filter: blur(0.055em); }
+.lv-item[data-d="-3"] { opacity: 0.16; filter: blur(0.042em); }
+.lv-item[data-d="-2"] { opacity: 0.24; filter: blur(0.028em); }
+.lv-item[data-d="-1"] { opacity: 0.36; filter: blur(0.014em); }
+.lv-item[data-d="0"]  { opacity: 1; scale: 1; }
+.lv-item[data-d="1"]  { opacity: 1; }
+.lv-item[data-d="2"]  { opacity: 0.88; filter: blur(0.008em); }
+.lv-item[data-d="3"]  { opacity: 0.68; filter: blur(0.02em); }
+.lv-item[data-d="4"]  { opacity: 0.48; filter: blur(0.032em); }
+.lv-item[data-d="5"]  { opacity: 0.32; filter: blur(0.045em); }
+.lv-item[data-d="6"]  { opacity: 0.2;  filter: blur(0.055em); }
+
+.lv-line.is-active { opacity: 1; filter: none; scale: 1; }
+.lv-line.is-past[data-d="0"] { opacity: 0.42; }
+
+.lv-line { cursor: pointer; }
+@media (hover: hover) {
+  .lv--synced .lv-line:not(.is-active):hover { opacity: 0.85; filter: none; transition-duration: var(--lv-move), var(--lv-move), 200ms, 200ms; }
+}
+
+/* ---------------------------------------------------------------------------
+   Line content
+   --------------------------------------------------------------------------- */
+.lv-main { max-width: var(--lv-measure); text-wrap: balance; }
+.lv-bgv { max-width: calc(var(--lv-measure) / 0.58); text-wrap: balance; }
+.lv-sub { max-width: calc(var(--lv-measure) / 0.4); }
+.is-end :is(.lv-main, .lv-bgv, .lv-sub) { margin-left: auto; text-align: right; }
+
+.lv-w { display: inline-block; white-space: nowrap; }
+
+.lv-u {
+  --l: 0;
+  display: inline-block;
+  translate: 0 calc(var(--l) * var(--lv-lift));
+}
+.lv-line.is-past .lv-u { --l: 1; }
+
+/* The gradient wipe: --p 0..1 moves a feathered edge across the glyphs */
+.lv-fill {
+  --p: 0;
+  /* extend the paint box so glyph overhangs/descenders receive the fill */
+  padding: 0.1em 0.06em;
+  margin: -0.1em -0.06em;
+  background-image: linear-gradient(90deg,
+    var(--lv-sung) calc(var(--p) * (100% + var(--lv-feather)) - var(--lv-feather)),
+    var(--lv-unsung) calc(var(--p) * (100% + var(--lv-feather))));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.lv-line.is-past .lv-fill { --p: 1; }
+
+/* Sung glow (only units currently glowing carry the filter) */
+.lv-u.is-glow {
+  filter: drop-shadow(0 0 calc(0.04em + var(--g, 0) * 0.2em)
+    color-mix(in srgb, var(--glow) calc(var(--g, 0) * 100%), transparent));
+}
+
+/* Sustained notes: per-letter swell that follows the wipe */
+.lv-c {
+  --e: 0;
+  display: inline-block;
+  translate: 0 calc(var(--e) * var(--amp, 0.5) * -0.045em);
+  scale: calc(1 + var(--e) * var(--amp, 0.5) * 0.05);
+  transform-origin: 50% 85%;
+}
+
+/* Line-level sync: whole line lights up; no fake word timing */
+.lv-text {
+  color: var(--lv-unsung);
+  transition: color 520ms var(--ease-out), text-shadow 520ms var(--ease-out);
+}
+.lv-line.is-active .lv-text,
+.lv-line.is-past .lv-text { color: var(--lv-sung); }
+.lv-line.is-active .lv-text { text-shadow: 0 0 0.45em rgb(255 255 255 / 0.2); }
+
+.lv-cue {
+  /* a vertical bar in the gutter that fills over the *line* duration */
+  position: absolute;
+  left: calc(var(--lv-gutter) - 0.34em);
+  top: 0.3em;
+  bottom: 0.3em;
+  width: max(2px, 0.045em);
+  border-radius: 99px;
+  background: var(--ink-5);
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 400ms var(--ease-out);
+}
+.lv-cue::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ink-2);
+  transform-origin: center top;
+  scale: 1 var(--p, 0);
+}
+.is-end .lv-cue { left: auto; right: calc(var(--lv-gutter) - 0.34em); }
+.lv-line.is-active .lv-cue { opacity: 1; }
+
+/* Background vocals: smaller, softer, own timing */
+.lv-bgv {
+  --lv-sung: rgb(246 244 241 / 0.86);
+  --lv-unsung: rgb(246 244 241 / 0.2);
+  margin-top: 0.22em;
+  font-size: 0.58em;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 1.2;
+}
+.lv-bgv .lv-u.is-glow { filter: drop-shadow(0 0 calc(0.04em + var(--g, 0) * 0.12em)
+  color-mix(in srgb, var(--glow) calc(var(--g, 0) * 60%), transparent)); }
+
+/* Translation / romanization */
+.lv-sub {
+  margin-top: 0.34em;
+  font-family: var(--font-ui);
+  font-size: 0.4em;
+  font-weight: 500;
+  letter-spacing: -0.003em;
+  line-height: 1.3;
+  color: var(--ink-3);
+  transition: color 520ms var(--ease-out);
+}
+.lv-rom { font-weight: 450; font-style: normal; color: var(--ink-3); }
+.lv-line.is-active .lv-sub { color: var(--ink-2); }
+.lv--no-tr .lv-tr,
+.lv--no-rom .lv-rom { display: none; }
+
+/* Duet second singer / group */
+.lv-item.is-end { text-align: right; }
+
+/* ---------------------------------------------------------------------------
+   Instrumental gaps / intro: breathing dots that fill over the gap
+   --------------------------------------------------------------------------- */
+.lv-gap {
+  display: flex;
+  align-items: center;
+  gap: 0.42em;
+  height: 1.5em;
+  padding-block: 0.15em;
+  pointer-events: none;
+}
+.lv-gap.is-collapsed { opacity: 0 !important; filter: none; }
+.lv-dots {
+  display: inline-flex;
+  gap: 0.2em;
+  transform-origin: 0.14em 50%;
+  scale: 0.55;
+  opacity: 0;
+}
+.lv-dot {
+  position: relative;
+  width: 0.28em;
+  height: 0.28em;
+  border-radius: 50%;
+  background: var(--lv-unsung);
+}
+.lv-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--ink);
+  opacity: var(--p, 0);
+  box-shadow: 0 0 0.35em rgb(255 255 255 / 0.45);
+}
+.lv-gap-label {
+  font-family: var(--font-mono);
+  font-size: max(11px, 0.2em);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  opacity: 0;
+  translate: 0 0.08em;
+  transition: opacity 500ms var(--ease-out);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lv-gap.is-active .lv-gap-label { opacity: 1; }
+
+/* ---------------------------------------------------------------------------
+   Footer (credits) + corner badge
+   --------------------------------------------------------------------------- */
+.lv-foot {
+  padding-top: 1.4em;
+  padding-bottom: 0.4em;
+  font-family: var(--font-ui);
+  font-size: max(13px, 0.26em);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.5;
+  color: var(--ink-3);
+  cursor: default;
+}
+.lv-foot-attr { margin-top: 0.3em; color: var(--ink-3); }
+.lv-foot-src {
+  margin-top: 0.4em;
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+}
+
+.lv-badge {
+  position: absolute;
+  right: var(--lv-gutter);
+  bottom: var(--lv-badge-bottom, var(--s-5));
+  z-index: 2;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--ink-4);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.lv-badge[hidden],
+.lv--stage .lv-badge:not(.has-attr) { display: none; }   /* mandatory credits stay visible */
+
+.lv-return {
+  position: absolute;
+  left: 50%;
+  bottom: var(--lv-return-bottom, var(--s-7));
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 10px 12px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--veil-strong);
+  -webkit-backdrop-filter: var(--blur-veil);
+  backdrop-filter: var(--blur-veil);
+  box-shadow: var(--shadow-float);
+  color: var(--ink);
+  font: 500 var(--fs-sm)/1 var(--font-ui);
+  letter-spacing: 0;
+  cursor: pointer;
+  translate: -50% 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-med) var(--ease-out), translate var(--t-med) var(--ease-out);
+}
+.lv-return-ico {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.lv-return:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.lv--free .lv-return { opacity: 1; pointer-events: auto; translate: -50% 0; }
+.lv--stage .lv-return { display: none; }
+
+/* Free (manual) scrolling: crisp list, quick direct motion */
+.lv--free .lv-item {
+  transition-duration: 300ms, 300ms, 300ms, 300ms;
+  transition-delay: 0ms;
+  transition-timing-function: var(--ease-out);
+}
+.lv--free .lv-line:not(.is-active) { opacity: 0.72; filter: none; }
+
+/* Re-center instantly (seek / resize / first render) */
+.lv--instant .lv-item,
+.lv--instant .lv-item * { transition: none !important; }
+
+/* ---------------------------------------------------------------------------
+   Stage (TV) mode
+   --------------------------------------------------------------------------- */
+.lv--stage {
+  --lv-gutter: max(var(--gutter), 7vw);
+  --lv-measure: 15.5em;
+  font-size: var(--fs-lyric-stage);
+  --lv-unsung: rgb(246 244 241 / 0.3);
+}
+.lv--stage .lv-item[data-d="-1"] { opacity: 0.26; }
+.lv--stage .lv-item[data-d="-2"] { opacity: 0.1; }
+.lv--stage .lv-item[data-d="-3"],
+.lv--stage .lv-item[data-d="-4"],
+.lv--stage .lv-item[data-d="5"],
+.lv--stage .lv-item[data-d="6"] { opacity: 0; }
+.lv--stage .lv-item[data-d="3"] { opacity: 0.5; }
+.lv--stage .lv-item[data-d="4"] { opacity: 0.22; }
+.lv--stage .lv-sub { font-size: 0.36em; }
+.lv--stage .lv-line.is-active { opacity: 1; }
+
+/* ---------------------------------------------------------------------------
+   Reduced motion: no blur, no spring, no lift — simple fades
+   --------------------------------------------------------------------------- */
+.lv--rm .lv-item {
+  filter: none !important;
+  scale: 1 !important;
+  transition: opacity 300ms linear;
+}
+.lv--rm .lv-u,
+.lv--rm .lv-c { translate: none; scale: none; }
+.lv--rm .lv-dots { transition: none; }
+
+/* ---------------------------------------------------------------------------
+   Unsynced lyric sheet
+   --------------------------------------------------------------------------- */
+.lv-sheet {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: max(12vh, 72px) var(--lv-gutter) 34vh;
+  font-size: max(0.56em, 1.25rem);
+  line-height: 1.24;
+  letter-spacing: -0.016em;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-5) transparent;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 9vh, #000 82%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 9vh, #000 82%, transparent 100%);
+  user-select: text;
+}
+.lv-sheet-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.lv-sheet-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-4);
+  box-shadow: 0 0 0 4px var(--ink-5);
+}
+.lv-sheet-line {
+  margin: 0 0 0.36em;
+  max-width: 24em;
+  color: var(--ink-2);
+}
+.lv-sheet-line.is-end { margin-left: auto; text-align: right; }
+.lv-sheet-bg { font-size: 0.62em; font-weight: 600; color: var(--ink-3); margin-top: -0.2em; }
+.lv-sheet-sub { margin: -0.1em 0 0.9em; font-family: var(--font-ui); font-size: 0.5em; font-weight: 500; color: var(--ink-3); letter-spacing: 0; }
+.lv--no-tr .lv-sheet-sub.lv-tr,
+.lv--no-rom .lv-sheet-sub.lv-rom { display: none; }
+.lv-sheet .lv-foot { padding: 1.8em 0 0; font-size: max(13px, 0.42em); }
+
+/* ---------------------------------------------------------------------------
+   Loading skeleton + empty states
+   --------------------------------------------------------------------------- */
+.lv-skel {
+  position: absolute;
+  left: var(--lv-gutter);
+  right: var(--lv-gutter);
+  top: 30%;
+  display: grid;
+  gap: 0.62em;
+  max-width: var(--lv-measure);
+}
+.lv-skel-label {
+  margin-bottom: 0.2em;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  line-height: 1;
+}
+.lv-skel-line {
+  height: 0.5em;
+  border-radius: 0.14em;
+  background: linear-gradient(100deg, rgb(255 255 255 / 0.04) 20%, rgb(255 255 255 / 0.1) 42%, rgb(255 255 255 / 0.04) 64%);
+  background-size: 260% 100%;
+  animation: lv-shimmer 2.1s var(--ease-in-out) infinite;
+}
+.lv-skel-line:nth-child(2) { opacity: 0.55; }
+.lv-skel-line:nth-child(3) { animation-delay: 0.12s; }
+.lv-skel-line:nth-child(4) { animation-delay: 0.24s; opacity: 0.8; }
+.lv-skel-line:nth-child(5) { animation-delay: 0.36s; opacity: 0.6; }
+.lv-skel-line:nth-child(6) { animation-delay: 0.48s; opacity: 0.4; }
+@keyframes lv-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+.lv-empty {
+  position: absolute;
+  left: var(--lv-gutter);
+  right: var(--lv-gutter);
+  top: 36%;
+  translate: 0 -30%;
+  max-width: 14em;
+  animation: lv-rise 900ms var(--ease-out) both;
+}
+.lv-empty-mark {
+  font-family: var(--font-display);
+  font-size: 0.8em;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--light-1);
+  opacity: 0.9;
+  margin-bottom: 0.18em;
+}
+.lv-empty-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 0.92em;
+  line-height: 1.04;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.lv-empty-sub {
+  margin-top: 0.7em;
+  font-family: var(--font-ui);
+  font-size: max(15px, 0.26em);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+@keyframes lv-rise {
+  from { opacity: 0; translate: 0 calc(-30% + 16px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lv-skel-line { animation: none; }
+  .lv-empty { animation: none; }
+}
+.lv--rm .lv-skel-line,
+.lv--rm .lv-empty { animation: none; }
+
+/* ==========================================================================
+   Ambient background (src/ui/background.js)
+   The mount should cover the viewport behind the app (e.g. #bg).
+   ========================================================================== */
+.amb {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background: var(--stage);
+  pointer-events: none;
+  contain: strict;
+}
+.amb-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  scale: 1.06;
+}
+.amb-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120% 90% at 62% 40%, transparent 30%, rgb(0 0 0 / 0.66) 100%),
+    linear-gradient(90deg, rgb(6 6 8 / 0.28), transparent 45%),
+    linear-gradient(180deg, rgb(6 6 8 / 0.3), transparent 24%, transparent 68%, rgb(6 6 8 / 0.6));
+}
+.amb-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.045;
+  background-size: 128px 128px;
+  background-repeat: repeat;
+}

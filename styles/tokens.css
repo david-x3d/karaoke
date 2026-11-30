@@ -1,0 +1,87 @@
+/* ==========================================================================
+   Design tokens — "Cinematic stage"
+   A near-black stage lit by color pulled from the album art. Lyrics are the
+   hero. Chrome is translucent and recedes. Spacing and type create structure,
+   not borders or boxes.
+   ========================================================================== */
+
+:root {
+  /* ---- Canvas ---------------------------------------------------------- */
+  --stage: #060608;              /* page background */
+  --stage-2: #0d0d12;            /* raised (rare) */
+  --veil: rgb(10 10 14 / 0.55);  /* translucent chrome (with backdrop blur) */
+  --veil-strong: rgb(12 12 16 / 0.82);
+  --hairline: rgb(255 255 255 / 0.07);
+
+  /* ---- Ink --------------------------------------------------------------- */
+  --ink: #f6f4f1;                /* primary text, sung lyrics */
+  --ink-2: rgb(246 244 241 / 0.66);
+  --ink-3: rgb(246 244 241 / 0.42);
+  --ink-4: rgb(246 244 241 / 0.24);  /* unsung lyrics */
+  --ink-5: rgb(246 244 241 / 0.10);
+
+  /* ---- Light (dynamic: overwritten from album art by background.js) ------ */
+  --light-1: #ff4f7b;   /* dominant vivid */
+  --light-2: #7b5cff;   /* secondary */
+  --light-3: #19c3b0;   /* tertiary */
+  --accent: #ff4f7b;    /* interactive accent, readable on --stage */
+  --accent-ink: #0b0b0f;/* text on accent */
+  --glow: rgb(255 255 255 / 0.55); /* sung-word glow color */
+
+  --ok: #3ddc97;
+  --warn: #ffbd2e;
+  --danger: #ff5d5d;
+
+  /* ---- Type -------------------------------------------------------------- */
+  --font-ui: "Geist", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-lyric: "Geist", "Inter", system-ui, sans-serif;
+  --font-display: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.25rem;
+  --fs-xl: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem);
+  --fs-display: clamp(2.5rem, 1.5rem + 3.5vw, 5rem);
+
+  /* Lyric scale responds to viewport; multiplied by user pref --lyrics-scale */
+  --lyrics-scale: 1;
+  --fs-lyric: calc(clamp(1.9rem, 0.9rem + 3.6vw, 4.6rem) * var(--lyrics-scale));
+  --fs-lyric-stage: calc(clamp(2.4rem, 0.8rem + 4.6vw, 7rem) * var(--lyrics-scale));
+  --lh-lyric: 1.14;
+  --tracking-lyric: -0.022em;
+  --weight-lyric: 700;
+
+  /* ---- Space ------------------------------------------------------------- */
+  --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 24px;
+  --s-6: 32px; --s-7: 48px; --s-8: 64px; --s-9: 96px;
+  --gutter: clamp(16px, 4vw, 64px);
+
+  --r-sm: 8px;
+  --r-md: 14px;
+  --r-lg: 22px;
+  --r-pill: 999px;
+
+  /* ---- Motion ------------------------------------------------------------ */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);        /* expo out */
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --ease-soft-spring: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.2%, 1);
+  --t-fast: 140ms;
+  --t-med: 280ms;
+  --t-slow: 560ms;
+  --t-line: 620ms;   /* lyric line scroll */
+
+  /* ---- Elevation --------------------------------------------------------- */
+  --shadow-float: 0 30px 80px -20px rgb(0 0 0 / 0.65), 0 8px 24px -8px rgb(0 0 0 / 0.5);
+  --blur-veil: saturate(1.6) blur(28px);
+
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 1ms; --t-med: 1ms; --t-slow: 1ms; --t-line: 1ms;
+  }
+}

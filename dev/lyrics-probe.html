@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lyrics probe</title>
+<style>body{font:14px system-ui;margin:16px;max-width:900px}input{display:block;margin:4px 0;width:320px}pre{white-space:pre-wrap}</style>
+<h1>Lyrics probe</h1>
+<form id="f">
+  <input name="title" placeholder="Title" value="APT.">
+  <input name="artists" placeholder="Artists, comma separated" value="ROSÉ, Bruno Mars">
+  <input name="album" placeholder="Album">
+  <input name="spotifyId" placeholder="Spotify id" value="5vNRhkKd0yEAg8suGBpjeY">
+  <input name="isrc" placeholder="ISRC">
+  <input name="duration" placeholder="Duration (seconds)" value="170">
+  <button>Resolve</button> <button type="button" id="probe">Probe</button> <button type="button" id="clear">Clear cache</button>
+</form>
+<p id="summary"></p>
+<pre id="log"></pre>
+<pre id="out"></pre>
+<script type="module">
+  import { resolveLyrics, probeLyrics, clearLyricsCache } from '../src/lyrics/resolver.js';
+  const $ = (id) => document.getElementById(id);
+  const track = () => {
+    const d = Object.fromEntries(new FormData($('f')));
+    const id = d.spotifyId.trim();
+    return {
+      key: id ? `spotify:${id}` : `local:${d.title}|${d.artists}`, provider: id ? 'spotify' : 'local', id,
+      title: d.title, artists: d.artists.split(',').map((s) => s.trim()).filter(Boolean),
+      album: d.album || undefined, isrc: d.isrc || undefined, durationMs: Number(d.duration) * 1000 || 0,
+    };
+  };
+  let ctl;
+  $('f').onsubmit = async (e) => {
+    e.preventDefault();
+    ctl?.abort(); ctl = new AbortController();
+    $('log').textContent = $('out').textContent = ''; $('summary').textContent = 'Resolving…';
+    try {
+      const l = await resolveLyrics(track(), {
+        signal: ctl.signal,
+        onProgress: (p) => { $('log').textContent += `${p.provider}: ${p.status} ${p.sync ?? p.error?.message ?? ''}\n`; },
+      });
+      $('summary').textContent = l ? `${l.sync} — ${l.source.name} — ${l.lines.length} lines ${l.source.attribution || ''}` : 'No lyrics';
+      $('out').textContent = JSON.stringify(l, null, 2);
+    } catch (err) { if (err.name !== 'AbortError') $('summary').textContent = String(err); }
+  };
+  $('probe').onclick = async () => { $('summary').textContent = `Probe: ${await probeLyrics(track())}`; };
+  $('clear').onclick = () => { clearLyricsCache(); $('summary').textContent = 'Cache cleared'; };
+</script>
