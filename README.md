@@ -42,9 +42,7 @@ cd karaoke
 ./start.sh          # Windows: double-click start.bat
 ```
 
-The launcher starts the local server and opens **http://127.0.0.1:8888** in a new
-[Floorp](https://floorp.app) window, or your default browser if Floorp isn't installed.
-To run it by hand: `node server.mjs`.
+On Windows, `start.bat` sets up phone requests and opens **http://127.0.0.1:8888** in Google Chrome. Install Chrome and Node.js before running it. On Linux, `start.sh` opens Floorp or your default browser. To start the local server directly, run `node server.mjs`.
 
 > Use `127.0.0.1`, not `localhost`. Spotify only accepts loopback IP addresses as login redirect targets.
 
@@ -143,6 +141,10 @@ This project is meant for personal use at home. Lyrics remain the property of th
 ## Phone song requests
 
 Guests can scan the stage QR from mobile data or another Wi-Fi network. They enter their name, search Spotify, and add a song to the end of the karaoke queue. Keep the host tab open and connected to Spotify. If the stage is idle, start the next song from the queue.
+
+**Windows automatic setup.** Double-click `start.bat`. The launcher installs missing project dependencies and downloads Cloudflare's `cloudflared` into `%LOCALAPPDATA%\Karaoke\bin` if needed. It starts a Quick Tunnel, configures the QR code with the assigned HTTPS address and opens Chrome. To end the session, stop the Karaoke `node.exe` and `cloudflared.exe` processes.
+
+**Manual setup for Linux, macOS or a custom tunnel.**
 
 1. Run `npm ci`.
 2. Point a public HTTPS tunnel at the guest listener on `http://127.0.0.1:8889`. For a temporary session, run `cloudflared tunnel --url http://127.0.0.1:8889` and copy the HTTPS origin it prints. See the [Cloudflare Quick Tunnel instructions](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
