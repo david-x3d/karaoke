@@ -40,7 +40,11 @@ store.subscribe((s) => s.prefs, (p) => local.set('prefs', p));
 store.subscribe((s) => s.player.volume, (v) => local.set('volume', v));
 store.subscribe((s) => s.prefs.lyricsScale, (v) => document.documentElement.style.setProperty('--lyrics-scale', v), { immediate: true });
 store.subscribe((s) => s.prefs.reduceMotion, (v) => document.documentElement.classList.toggle('reduce-motion', !!v), { immediate: true });
-initQueuePersistence();
+initQueuePersistence({
+  onGuestAdded: ({ title, pos }) => {
+    toast(t('main.addedAt', { title, pos }), 'success');
+  },
+});
 
 // ---------------------------------------------------------------------------
 // UI modules (assigned below; actions reference them lazily)

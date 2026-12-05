@@ -161,9 +161,10 @@ function showTrack(track) {
     const availableButtons = [...results.querySelectorAll('button:not(:disabled)')];
     availableButtons.forEach((other) => { other.disabled = true; });
     try {
-      await request({ ticket: track.ticket, singer: singer.value });
+      const reply = await request({ ticket: track.ticket, singer: singer.value });
       button.textContent = copy.added;
       status.textContent = copy.queued(track.title);
+      if (reply?.queue) renderQueue({ ...reply.queue, stale: false, acceptingRequests: true });
       refreshQueue();
     } catch (error) {
       showError(error);
@@ -201,6 +202,7 @@ const more = document.querySelector('#queue-more');
 let previousQueue = '';
 let queueTimer;
 let queueLoading = false;
+let queueNeedsRefresh = false;
 
 function queueRow(track, current = false) {
   return trackRow(track, [
@@ -210,10 +212,26 @@ function queueRow(track, current = false) {
   ].filter(Boolean).join(' · '));
 }
 
+function renderQueue({ current, upcoming = [], remaining = 0, stale = false, acceptingRequests = true }) {
+  availability.textContent = copy.requestUnavailable;
+  availability.hidden = acceptingRequests !== false;
+  const snapshot = JSON.stringify([current, upcoming, remaining, stale]);
+  if (snapshot === previousQueue) return;
+  previousQueue = snapshot;
+  currentList.replaceChildren(...(current ? [queueRow(current, true)] : []));
+  upcomingList.replaceChildren(...upcoming.map((track) => queueRow(track)));
+  queueStatus.textContent = stale ? copy.queueStale : !current && !upcoming.length ? copy.queueEmpty : '';
+  more.textContent = remaining ? copy.more(remaining) : '';
+}
+
 async function refreshQueue() {
-  if (queueLoading) return;
+  if (queueLoading) {
+    queueNeedsRefresh = true;
+    return;
+  }
   clearTimeout(queueTimer);
   queueLoading = true;
+  queueNeedsRefresh = false;
   try {
     if (document.hidden) return;
     const response = await fetch(base + 'queue', { signal: AbortSignal.timeout(6_000) });
@@ -224,22 +242,18 @@ async function refreshQueue() {
       return;
     }
     if (!response.ok) throw new Error();
-    const { current, upcoming, remaining, stale, acceptingRequests } = await response.json();
-    availability.textContent = copy.requestUnavailable;
-    availability.hidden = acceptingRequests !== false;
-    const snapshot = JSON.stringify([current, upcoming, remaining, stale]);
-    if (snapshot === previousQueue) return;
-    previousQueue = snapshot;
-    currentList.replaceChildren(...(current ? [queueRow(current, true)] : []));
-    upcomingList.replaceChildren(...upcoming.map((track) => queueRow(track)));
-    queueStatus.textContent = stale ? copy.queueStale : !current && !upcoming.length ? copy.queueEmpty : '';
-    more.textContent = remaining ? copy.more(remaining) : '';
+    renderQueue(await response.json());
   } catch {
     queueStatus.textContent = copy.queueOffline;
     previousQueue = '';
   } finally {
     queueLoading = false;
-    queueTimer = setTimeout(refreshQueue, 3_000);
+    if (queueNeedsRefresh && !document.hidden) {
+      queueNeedsRefresh = false;
+      refreshQueue();
+    } else {
+      queueTimer = setTimeout(refreshQueue, 3_000);
+    }
   }
 }
 
@@ -247,5 +261,8 @@ if (base) {
   document.querySelector('#queue-title').textContent = copy.queueTitle;
   queueStatus.textContent = copy.queueLoading;
   queue.hidden = false;
+  document.addEventListener?.('visibilitychange', () => {
+    if (!document.hidden) refreshQueue();
+  });
   refreshQueue();
 }

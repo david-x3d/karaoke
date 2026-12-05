@@ -1,4 +1,5 @@
 import { t } from '../core/i18n.js';
+import { getQueueRev, syncQueueFromServer } from '../core/persist.js';
 
 const endpoint = '/api/guest-host';
 const headers = { 'X-Karaoke': '1', 'Content-Type': 'application/json' };
@@ -53,7 +54,13 @@ export async function connectGuestRequests({ stage, store, search, add }) {
     }
   }
 
+  let pollTimer = null;
+  let polling = false;
+
   async function poll() {
+    if (polling) return;
+    clearTimeout(pollTimer);
+    polling = true;
     try {
       const sent = [...results.values()];
       const { auth, queue } = store.get();
@@ -65,11 +72,21 @@ export async function connectGuestRequests({ stage, store, search, add }) {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ owner, ready: auth.status === 'connected', results: sent, lineup }),
+        body: JSON.stringify({
+          owner,
+          ready: auth.status === 'connected',
+          visible: typeof document === 'undefined' ? true : !document.hidden,
+          protocol: 2,
+          results: sent,
+          lineup,
+        }),
         signal: AbortSignal.timeout(4_000),
       });
       if (res.ok) {
-        const { jobs } = await res.json();
+        const { jobs, queueRev } = await res.json();
+        if (Number.isSafeInteger(queueRev) && queueRev > getQueueRev()) {
+          void syncQueueFromServer();
+        }
         for (const { id } of sent) results.delete(id);
         for (const job of jobs) {
           if (active.has(job.id) || results.has(job.id)) continue;
@@ -82,8 +99,16 @@ export async function connectGuestRequests({ stage, store, search, add }) {
       }
     } catch {
       // Keep results until acknowledged so a lost response does not repeat an add.
+    } finally {
+      polling = false;
+      pollTimer = setTimeout(poll, 750);
     }
-    setTimeout(poll, 750);
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) poll();
+    });
   }
 
   poll();

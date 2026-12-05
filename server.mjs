@@ -102,8 +102,28 @@ async function appleProxy(req, res, url) {
 // (protects against other websites and DNS rebinding).
 const DATA_DIR = join(ROOT, 'data');
 const STORE_FILE = join(DATA_DIR, 'storage.json');
+const QUEUE_KEY = 'queue.v1';
 let storeCache = null;
 let writeChain = Promise.resolve();
+let queueRev = 1;
+const sseClients = new Set();
+
+function broadcastQueue({ rev, queue, sourceClientId = null, guestAdded = null }) {
+  const payload = `event: queue\ndata: ${JSON.stringify({ rev, queue: queue ?? null, sourceClientId, guestAdded })}\n\n`;
+  for (const res of [...sseClients]) {
+    try {
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+setInterval(() => {
+  for (const res of [...sseClients]) {
+    try { res.write(': ping\n\n'); } catch { sseClients.delete(res); }
+  }
+}, 20_000).unref();
 
 async function loadStore() {
   if (storeCache) return storeCache;
@@ -122,12 +142,52 @@ function saveStore() {
   return writeChain;
 }
 
-function sameOrigin(req) {
+function sameHost(req) {
   const host = req.headers.host || '';
   if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) return false;
   const origin = req.headers.origin;
   if (origin && origin !== `http://${host}`) return false;
-  return req.headers['x-karaoke'] === '1';
+  return true;
+}
+
+function sameOrigin(req) {
+  return sameHost(req) && req.headers['x-karaoke'] === '1';
+}
+
+function sameOriginEventSource(req) {
+  if (!sameHost(req)) return false;
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (fetchSite && fetchSite !== 'same-origin') return false;
+  return true;
+}
+
+async function addGuestSong(track, singer) {
+  const data = await loadStore();
+  const prev = data[QUEUE_KEY] && Array.isArray(data[QUEUE_KEY].upcoming)
+    ? data[QUEUE_KEY]
+    : { current: null, upcoming: [], history: [] };
+  const cleanTrack = { ...track, file: undefined };
+  const entry = {
+    qid: 'q_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    track: cleanTrack,
+    singer: typeof singer === 'string' ? singer.trim().slice(0, 60) : '',
+    addedAt: Date.now(),
+  };
+  const next = {
+    current: prev.current || null,
+    upcoming: [...prev.upcoming, entry],
+    history: Array.isArray(prev.history) ? prev.history : [],
+  };
+  data[QUEUE_KEY] = next;
+  queueRev++;
+  const rev = queueRev;
+  broadcastQueue({
+    rev,
+    queue: next,
+    guestAdded: { qid: entry.qid, title: cleanTrack.title || '', singer: entry.singer, pos: next.upcoming.length },
+  });
+  await saveStore();
+  return { queue: next, entry, rev };
 }
 
 async function readBody(req, limit = 5 * 1024 * 1024) {
@@ -145,22 +205,78 @@ async function storageApi(req, res) {
   if (!sameOrigin(req)) return send(res, 403, 'Forbidden');
   const data = await loadStore();
   if (req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'X-Karaoke-Queue-Rev': String(queueRev),
+    });
     return res.end(JSON.stringify(data));
   }
   if (req.method === 'PATCH') {
     let patch;
     try { patch = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, e.message); }
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return send(res, 400, 'Expected an object');
+    const hasQueue = Object.prototype.hasOwnProperty.call(patch, QUEUE_KEY);
+    let queueConflict = false;
+    let queueUpdated = false;
+    let changed = false;
+    if (hasQueue) {
+      const rawRev = req.headers['x-karaoke-queue-rev'];
+      const expectedRev = typeof rawRev === 'string' && /^\d+$/.test(rawRev) ? Number(rawRev) : NaN;
+      if (expectedRev !== queueRev) {
+        queueConflict = true;
+      } else {
+        const v = patch[QUEUE_KEY];
+        if (v === null) delete data[QUEUE_KEY];
+        else data[QUEUE_KEY] = v;
+        queueRev++;
+        queueUpdated = true;
+        changed = true;
+      }
+    }
     for (const [k, v] of Object.entries(patch)) {
+      if (k === QUEUE_KEY) continue;
       if (v === null) delete data[k];
       else data[k] = v;
+      changed = true;
     }
-    await saveStore();
-    res.writeHead(204);
+    const rev = queueRev;
+    if (queueUpdated) {
+      const sourceClientId = typeof req.headers['x-karaoke-client-id'] === 'string'
+        ? req.headers['x-karaoke-client-id'].slice(0, 128)
+        : null;
+      broadcastQueue({ rev, queue: data[QUEUE_KEY] || null, sourceClientId });
+    }
+    if (changed) await saveStore();
+    if (queueConflict) {
+      res.writeHead(409, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'X-Karaoke-Queue-Rev': String(rev),
+      });
+      return res.end(JSON.stringify({ error: 'queueConflict', rev, queue: data[QUEUE_KEY] || null }));
+    }
+    res.writeHead(204, { 'X-Karaoke-Queue-Rev': String(rev) });
     return res.end();
   }
   send(res, 405, 'Method not allowed');
+}
+
+async function eventsApi(req, res) {
+  if (req.method !== 'GET') return send(res, 405, 'Method not allowed');
+  if (!sameOriginEventSource(req)) return send(res, 403, 'Forbidden');
+  const data = await loadStore();
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  sseClients.add(res);
+  const cleanup = () => sseClients.delete(res);
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+  res.write(`event: queue\ndata: ${JSON.stringify({ rev: queueRev, queue: data[QUEUE_KEY] || null, sourceClientId: null, guestAdded: null })}\n\n`);
 }
 
 let guests;
@@ -174,7 +290,8 @@ if (process.env.KARAOKE_GUEST_URL) {
     port,
     readBody,
     language,
-    readQueue: async () => (await loadStore())['queue.v1'],
+    readQueue: async () => (await loadStore())[QUEUE_KEY],
+    addQueueEntry: addGuestSong,
   });
   console.log(`  Karaoke guest requests: ${guests.url} (listener on 127.0.0.1:${port})`);
 }
@@ -188,10 +305,13 @@ const server = createServer(async (req, res) => {
       let body;
       if (req.method === 'POST') body = JSON.parse(await readBody(req, 512 * 1024));
       else if (req.method !== 'GET') return send(res, 405, 'Method not allowed');
-      const data = body ? { jobs: guests.exchange(body) } : { url: guests.url, directUrl: guests.directUrl, image: guests.image };
+      const data = body
+        ? { jobs: guests.exchange(body), queueRev }
+        : { url: guests.url, directUrl: guests.directUrl, image: guests.image, queueRev };
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(data));
     }
+    if (url.pathname === '/api/events') return eventsApi(req, res);
     if (url.pathname === '/api/storage') return storageApi(req, res);
     if (url.pathname.startsWith('/api/apple/')) return appleProxy(req, res, url);
     if (url.pathname === '/api/health') {

@@ -45,7 +45,7 @@ function storedQueueEntry(entry) {
   return publicQueueEntry({ title, artists, cover: artSmall || art, singer: entry.singer });
 }
 
-export async function startGuestServer({ publicOrigin, port, readBody, language, readQueue }) {
+export async function startGuestServer({ publicOrigin, port, readBody, language, readQueue, addQueueEntry }) {
   const origin = new URL(publicOrigin);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
     throw new Error('KARAOKE_GUEST_URL must be an HTTPS origin');
@@ -64,6 +64,7 @@ export async function startGuestServer({ publicOrigin, port, readBody, language,
   ])));
   const pending = new Map();
   const selections = new Map();
+  const hosts = new Map(); // owner -> { ready, visible, protocol, seenAt }
   let hostReadyUntil = 0;
   let queueView = null;
   let exchangeOwner = null;
@@ -71,14 +72,65 @@ export async function startGuestServer({ publicOrigin, port, readBody, language,
   let searchBudget = 24;
   let lastRefill = Date.now();
 
-  function exchange({ owner, ready, results, lineup }) {
+  function pickOwner(now) {
+    let bestId = null;
+    let best = null;
+    for (const [id, info] of hosts) {
+      if (now - info.seenAt >= TIMEOUT) {
+        hosts.delete(id);
+        continue;
+      }
+      if (!best) {
+        bestId = id;
+        best = info;
+        continue;
+      }
+      const rank = (entry, entryId) => [
+        entry.ready ? 1 : 0,
+        entry.protocol >= 2 ? 1 : 0,
+        entry.visible ? 1 : 0,
+        entryId === exchangeOwner ? 1 : 0,
+        entry.seenAt,
+      ];
+      const a = rank(info, id);
+      const b = rank(best, bestId);
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) {
+          if (a[i] > b[i]) {
+            bestId = id;
+            best = info;
+          }
+          break;
+        }
+      }
+    }
+    return bestId;
+  }
+
+  function exchange({ owner, ready, visible = false, protocol = 1, results, lineup }) {
     const now = Date.now();
-    if (typeof owner !== 'string' || (exchangeOwner !== owner && now < ownerUntil)) return [];
-    if (exchangeOwner !== owner) queueView = null;
-    exchangeOwner = owner;
-    ownerUntil = now + TIMEOUT;
-    hostReadyUntil = ready ? now + 5_000 : 0;
-    if (Array.isArray(lineup?.upcoming)) {
+    if (typeof owner !== 'string' || !owner) return [];
+    hosts.set(owner, {
+      ready: Boolean(ready),
+      visible: Boolean(visible),
+      protocol: Number.isFinite(Number(protocol)) ? Number(protocol) : 1,
+      seenAt: now,
+    });
+    const nextOwner = pickOwner(now);
+    if (nextOwner !== exchangeOwner) {
+      queueView = null;
+      exchangeOwner = nextOwner;
+    }
+    let latestSeen = 0;
+    let latestReady = 0;
+    for (const info of hosts.values()) {
+      if (info.seenAt > latestSeen) latestSeen = info.seenAt;
+      if (info.ready && now - info.seenAt < 5_000 && info.seenAt > latestReady) latestReady = info.seenAt;
+    }
+    ownerUntil = latestSeen ? latestSeen + TIMEOUT : 0;
+    hostReadyUntil = latestReady ? latestReady + 5_000 : 0;
+
+    if (owner === exchangeOwner && Array.isArray(lineup?.upcoming)) {
       queueView = publicQueueView(lineup, publicQueueEntry, lineup.total);
     }
     for (const result of results || []) {
@@ -99,6 +151,7 @@ export async function startGuestServer({ publicOrigin, port, readBody, language,
         job.finish(503, { error: 'hostFailed' });
       }
     }
+    if (owner !== exchangeOwner) return [];
     return [...pending.values()].map(({ finish, ...job }) => job);
   }
 
@@ -172,6 +225,20 @@ export async function startGuestServer({ publicOrigin, port, readBody, language,
       }
       if (selection.pending) return json(res, 409, { error: 'addingAlready' });
       selection.pending = true;
+      if (addQueueEntry) {
+        try {
+          const added = await addQueueEntry(selection.track, singer);
+          selection.pending = false;
+          selection.queued = singer;
+          const view = Array.isArray(added?.queue?.upcoming)
+            ? publicQueueView(added.queue, storedQueueEntry)
+            : null;
+          return json(res, 200, view ? { ok: true, queue: view } : { ok: true });
+        } catch {
+          selection.pending = false;
+          return json(res, 503, { error: 'hostFailed' });
+        }
+      }
       job = { kind: 'add', singer, track: selection.track };
     }
 

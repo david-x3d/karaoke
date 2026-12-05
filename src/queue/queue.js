@@ -1,6 +1,6 @@
 // Karaoke queue model. Pure logic + persistence via store.
 import { store } from '../core/store.js';
-import { local } from '../core/persist.js';
+import { local, subscribeQueueSync } from '../core/persist.js';
 import { uid } from '../core/util.js';
 
 const KEY = 'queue.v1';
@@ -97,22 +97,71 @@ export const queue = {
 };
 
 /** Restore + persist (local files can't survive a reload, drop them). */
-export function initQueuePersistence() {
+export function initQueuePersistence({ onGuestAdded } = {}) {
+  const ok = (e) => e && e.track && e.track.provider !== 'local';
   const saved = local.get(KEY);
   if (saved && Array.isArray(saved.upcoming)) {
-    const ok = (e) => e && e.track && e.track.provider !== 'local';
     store.update('queue', () => ({
       current: null, // never auto-resume playback on reload; current goes back to the front
       upcoming: [saved.current, ...saved.upcoming].filter(ok),
       history: (saved.history || []).filter(ok),
     }));
   }
+
+  let suppressPersist = false;
   const strip = (e) => e && { ...e, track: { ...e.track, file: undefined } };
   store.subscribe((s) => s.queue, (q) => {
+    if (suppressPersist) return;
     local.set(KEY, {
       current: strip(q.current),
       upcoming: q.upcoming.map(strip),
       history: q.history.slice(0, 20).map(strip),
     });
   });
+
+  function applyRemoteQueue(remote, { guestAdded = null } = {}) {
+    const curState = store.get();
+    const curQ = curState.queue;
+    const localFiles = new Map();
+    for (const e of [curQ.current, ...curQ.upcoming, ...curQ.history]) {
+      if (e?.qid && e.track?.file) localFiles.set(e.qid, e.track.file);
+    }
+    const rehydrate = (e) => {
+      if (!e?.track) return null;
+      const file = localFiles.get(e.qid);
+      if (e.track.provider === 'local' && !file) return null;
+      return file ? { ...e, track: { ...e.track, file } } : e;
+    };
+
+    let next;
+    if (!remote || !Array.isArray(remote.upcoming)) {
+      next = { current: null, upcoming: [], history: [] };
+    } else if (curState.player.track) {
+      const current = remote.current ? rehydrate(remote.current) : curQ.current;
+      const upcoming = remote.upcoming.map(rehydrate).filter((e) => e && e.qid !== current?.qid);
+      const history = (remote.history || []).map(rehydrate).filter(Boolean);
+      next = { current, upcoming, history };
+    } else {
+      next = {
+        current: null,
+        upcoming: [remote.current, ...remote.upcoming].map(rehydrate).filter(Boolean),
+        history: (remote.history || []).map(rehydrate).filter(Boolean),
+      };
+    }
+
+    suppressPersist = true;
+    try {
+      store.update('queue', () => next);
+    } finally {
+      suppressPersist = false;
+    }
+
+    if (guestAdded && onGuestAdded) {
+      const idx = store.get().queue.upcoming.findIndex((e) => e.qid === guestAdded.qid);
+      const pos = idx >= 0 ? idx + 1 : guestAdded.pos || store.get().queue.upcoming.length;
+      onGuestAdded({ ...guestAdded, pos });
+    }
+  }
+
+  subscribeQueueSync(applyRemoteQueue);
 }
