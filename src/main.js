@@ -40,10 +40,25 @@ store.subscribe((s) => s.prefs, (p) => local.set('prefs', p));
 store.subscribe((s) => s.player.volume, (v) => local.set('volume', v));
 store.subscribe((s) => s.prefs.lyricsScale, (v) => document.documentElement.style.setProperty('--lyrics-scale', v), { immediate: true });
 store.subscribe((s) => s.prefs.reduceMotion, (v) => document.documentElement.classList.toggle('reduce-motion', !!v), { immediate: true });
+/** Auto-start a QR guest request via the countdown interstitial when nothing is playing. */
+function maybeStartGuestCountdown(qid) {
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  const s = store.get();
+  if (s.queue.current || s.player.track || s.ui.interstitial) return false;
+  if (s.auth.status !== 'connected') return false;
+  const entry = s.queue.upcoming[0] || s.queue.upcoming.find((e) => e.qid === qid);
+  if (!entry) return false;
+  return engine.startWithInterstitial(entry);
+}
+
 initQueuePersistence({
-  onGuestAdded: ({ title, pos }) => {
+  onGuestAdded: ({ qid, title, pos }) => {
     toast(t('main.addedAt', { title, pos }), 'success');
+    maybeStartGuestCountdown(qid);
   },
+});
+store.subscribe((s) => s.queue.current, (cur) => {
+  if (cur) engine.cancelInterstitial();
 });
 
 // ---------------------------------------------------------------------------
@@ -371,10 +386,11 @@ connectGuestRequests({
   store,
   search: actions.searchTracks,
   add: async (track, singer) => {
-    queue.add(track, { singer });
+    const entry = queue.add(track, { singer });
     await flushStorage();
     const pos = store.get().queue.upcoming.length;
     toast(t('main.addedAt', { title: track.title, pos }), 'success');
+    maybeStartGuestCountdown(entry.qid);
   },
 }).catch((error) => console.warn('[guest requests]', error));
 initAuth();

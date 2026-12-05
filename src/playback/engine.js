@@ -132,14 +132,27 @@ class PlaybackEngine {
     else this.next();
   }
 
+  startWithInterstitial(entry, sec = store.get().prefs.interstitialSec) {
+    if (!entry) return false;
+    const duration = sec > 0 ? sec : 6;
+    this._showInterstitial(entry, duration);
+    return true;
+  }
+
+  cancelInterstitial() {
+    this._clearInterstitial();
+  }
+
   _showInterstitial(entry, sec) {
     this._clearInterstitial();
     // Move the finished song to history now so the UI shows the right "now" state.
-    store.update('queue', (q) => ({
-      current: null,
-      upcoming: q.upcoming,
-      history: q.current ? [q.current, ...q.history].slice(0, 50) : q.history,
-    }));
+    if (store.get().queue.current) {
+      store.update('queue', (q) => ({
+        current: null,
+        upcoming: q.upcoming,
+        history: q.current ? [q.current, ...q.history].slice(0, 50) : q.history,
+      }));
+    }
     setPlayer({ status: 'idle', track: null });
     const endsAt = Date.now() + sec * 1000;
     store.update('ui', { interstitial: { entry, endsAt } });
@@ -156,6 +169,7 @@ class PlaybackEngine {
     const inter = store.get().ui.interstitial;
     this._clearInterstitial();
     if (!inter) return;
+    this.activate();
     const entry = queue.jumpTo(inter.entry.qid);
     if (entry) await this.playEntry(entry);
   }

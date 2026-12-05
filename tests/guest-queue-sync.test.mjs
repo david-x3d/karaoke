@@ -330,6 +330,25 @@ test('client persist + queue serializes rapid deletes and applies SSE guest adds
     assert.equal(patchCount, patchesBeforeSse, 'SSE remote update must not trigger echo PATCH');
     assert.deepEqual(store.get().queue.upcoming.map((e) => e.qid), ['q3', 'q4']);
     assert.deepEqual(guestToasts, [{ qid: 'q4', title: 'QR Song', singer: 'Max', pos: 2 }]);
+
+    // Starting interstitial from idle shows countdown and auto-plays after countdown expires
+    const { engine } = await import('../src/playback/engine.js');
+    const played = [];
+    const origPlayEntry = engine.playEntry.bind(engine);
+    engine.playEntry = async (entry) => { played.push(entry); };
+    try {
+      const started = engine.startWithInterstitial(store.get().queue.upcoming[0], 0.05);
+      assert.equal(started, true);
+      assert.equal(store.get().ui.interstitial?.entry?.qid, 'q3');
+      assert.equal(patchCount, patchesBeforeSse, 'Showing countdown from idle must not trigger redundant queue PATCH');
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(store.get().ui.interstitial, null);
+      assert.equal(played.length, 1);
+      assert.equal(played[0].qid, 'q3');
+    } finally {
+      engine.cancelInterstitial();
+      engine.playEntry = origPlayEntry;
+    }
   } finally {
     globalThis.location = prevGlobals.location;
     globalThis.localStorage = prevGlobals.localStorage;
