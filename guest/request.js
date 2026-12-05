@@ -5,7 +5,10 @@ const searchButton = form.querySelector('button');
 const status = document.querySelector('#status');
 const results = document.querySelector('#results');
 
-const german = document.documentElement.lang === 'de' || /^de(?:-|$)/i.test(navigator.language);
+const invite = location.hash.slice(1).match(/^([a-z0-9.-]+(?::[0-9]+)?)(\/join\/[\w-]{16}\/)(?:\?lang=(de))?$/i);
+const direct = /^\/join\/[\w-]{16}\/$/.test(location.pathname);
+const endpoint = invite ? 'https://' + invite[1] + invite[2] + 'api' : direct ? 'api' : null;
+const german = invite?.[3] === 'de' || document.documentElement.lang === 'de' || /^de(?:-|$)/i.test(navigator.language);
 const copy = german ? {
   heading: 'Song wünschen',
   name: 'Dein Name',
@@ -73,9 +76,15 @@ document.querySelector('#singer-label').textContent = copy.name;
 document.querySelector('#query-label').textContent = copy.find;
 query.placeholder = copy.placeholder;
 searchButton.textContent = copy.search;
+if (!endpoint) {
+  singer.hidden = true;
+  document.querySelector('#singer-label').hidden = true;
+  form.hidden = true;
+  status.textContent = copy.errors.openFromQr;
+}
 
 async function request(data) {
-  const res = await fetch('api', {
+  const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -100,7 +109,18 @@ function showTrack(track) {
   artists.textContent = track.artists.join(', ');
   button.textContent = copy.add;
   button.setAttribute('aria-label', copy.addLabel(track.title));
-  item.append(title, artists, button);
+  const cover = document.createElement('span');
+  cover.className = 'cover';
+  cover.setAttribute('aria-hidden', 'true');
+  if (track.cover) {
+    const image = document.createElement('img');
+    image.src = track.cover;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.addEventListener('error', () => image.remove(), { once: true });
+    cover.append(image);
+  }
+  item.append(cover, title, artists, button);
   results.append(item);
 
   button.addEventListener('click', async () => {
@@ -127,7 +147,7 @@ function showTrack(track) {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (searchButton.disabled) return;
+  if (!endpoint || searchButton.disabled) return;
   searchButton.disabled = true;
   results.replaceChildren();
   status.textContent = copy.searching;

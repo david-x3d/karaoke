@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 
 const TIMEOUT = 15_000;
 const MAX_PENDING = 20;
+const GUEST_PAGE = new URL('https://david-x3d.github.io/karaoke-join/');
+const COVER_URL = /^https:\/\/i\.scdn\.co\/image\/[a-z0-9]+$/i;
 const ASSETS = {
   '': ['request.html', 'text/html'],
   'request.js': ['request.js', 'text/javascript'],
@@ -15,14 +17,18 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-export async function startGuestServer({ publicOrigin, port, readBody }) {
+export async function startGuestServer({ publicOrigin, port, readBody, language }) {
   const origin = new URL(publicOrigin);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
     throw new Error('KARAOKE_GUEST_URL must be an HTTPS origin');
   }
 
   const prefix = '/join/' + randomBytes(12).toString('base64url') + '/';
-  const url = new URL(prefix, origin).href;
+  const directUrl = new URL(prefix, origin).href;
+  const page = new URL(GUEST_PAGE);
+  page.hash = origin.host + prefix;
+  if (language === 'de') page.hash += '?lang=de';
+  const url = page.href;
   const { default: qr } = await import('qrcode');
   const image = await qr.toDataURL(url, { errorCorrectionLevel: 'M', width: 360 });
   const assets = new Map(await Promise.all(Object.entries(ASSETS).map(async ([route, [file, type]]) => [
@@ -50,7 +56,8 @@ export async function startGuestServer({ publicOrigin, port, readBody }) {
           const ticket = randomUUID();
           selections.set(ticket, { track, expires: now + 10 * 60_000 });
           if (selections.size > 2000) selections.delete(selections.keys().next().value);
-          return { ticket, title: track.title, artists: track.artists };
+          const art = track.artSmall || track.art;
+          return { ticket, title: track.title, artists: track.artists, cover: COVER_URL.test(art) ? art : null };
         });
         job.finish(200, { tracks });
       } else if (result.ok) {
@@ -65,7 +72,7 @@ export async function startGuestServer({ publicOrigin, port, readBody }) {
   const server = createServer(async (req, res) => {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https://i.scdn.co; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
     const pathname = req.url.split('?')[0];
     const route = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : null;
     if (assets.has(route) && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -73,8 +80,18 @@ export async function startGuestServer({ publicOrigin, port, readBody }) {
       res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(req.method === 'HEAD' ? undefined : body);
     }
-    if (route !== 'api' || req.method !== 'POST') return json(res, 404, { error: 'notFound' });
-    if (req.headers.origin !== origin.origin || req.headers['content-type'] !== 'application/json') {
+    if (route !== 'api') return json(res, 404, { error: 'notFound' });
+    const requester = req.headers.origin;
+    if (requester === GUEST_PAGE.origin) {
+      res.setHeader('Access-Control-Allow-Origin', GUEST_PAGE.origin);
+      res.setHeader('Vary', 'Origin');
+      if (req.method === 'OPTIONS' && req.headers['access-control-request-method'] === 'POST') {
+        res.writeHead(204, { 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
+        return res.end();
+      }
+    }
+    if (req.method !== 'POST') return json(res, 405, { error: 'invalidRequest' });
+    if ((requester !== origin.origin && requester !== GUEST_PAGE.origin) || req.headers['content-type'] !== 'application/json') {
       return json(res, 403, { error: 'openFromQr' });
     }
 
@@ -131,5 +148,5 @@ export async function startGuestServer({ publicOrigin, port, readBody }) {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', resolve);
   });
-  return { url, image, exchange };
+  return { url, directUrl, image, exchange };
 }

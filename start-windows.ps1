@@ -75,7 +75,7 @@ function Get-Cloudflared {
 function Get-GuestPage {
     $response = Get-Response "$localUrl/api/guest-host" $header
     if ($response -and $response.Headers['Content-Type'] -like 'application/json*') {
-        ($response.Content | ConvertFrom-Json).url
+        ($response.Content | ConvertFrom-Json).directUrl
     }
 }
 
