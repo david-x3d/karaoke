@@ -85,6 +85,9 @@ try {
     if (!$node) { throw 'Install Node.js from https://nodejs.org, then run start.bat again.' }
 
     if (Get-Response "$localUrl/api/health") {
+        if (!(Get-Response "$localUrl/")) {
+            throw 'The old Karaoke server is running but its app files are unavailable. Stop it and run start.bat again.'
+        }
         $guestPage = Get-GuestPage
         if (!$guestPage -or !(Get-Response $guestPage)) {
             throw 'Karaoke is already running without a reachable tunnel. Stop the old Karaoke server and run start.bat again.'
@@ -126,7 +129,7 @@ try {
         $online = $false
         while ((Get-Date) -lt $deadline -and !$server.HasExited -and !$tunnel.HasExited) {
             if (!$guestPage) { $guestPage = Get-GuestPage }
-            if ($guestPage -and (Get-Response $guestPage)) {
+            if ($guestPage -and (Get-Response "$localUrl/") -and (Get-Response $guestPage)) {
                 $online = $true
                 break
             }

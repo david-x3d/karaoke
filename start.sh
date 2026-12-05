@@ -7,7 +7,16 @@ URL="http://127.0.0.1:${PORT}"
 
 command -v node >/dev/null || { echo "Node.js is required (https://nodejs.org)."; exit 1; }
 
-healthy() { curl -fs --max-time 1 "${URL}/api/health" >/dev/null 2>&1; }
+server_alive() { curl -s --max-time 1 "${URL}/api/health" >/dev/null 2>&1; }
+healthy() {
+  curl -fs --max-time 1 "${URL}/api/health" >/dev/null 2>&1 &&
+    curl -fs --max-time 1 "${URL}/" >/dev/null 2>&1
+}
+
+if server_alive && ! healthy; then
+  echo "Port $PORT already responds, but the Karaoke page is unavailable. Stop the old server and run this launcher again."
+  exit 1
+fi
 
 if ! healthy; then
   mkdir -p data

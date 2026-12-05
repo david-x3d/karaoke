@@ -188,7 +188,10 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/api/storage') return storageApi(req, res);
     if (url.pathname.startsWith('/api/apple/')) return appleProxy(req, res, url);
-    if (url.pathname === '/api/health') return send(res, 200, 'ok');
+    if (url.pathname === '/api/health') {
+      const index = await stat(join(ROOT, 'index.html')).catch(() => null);
+      return index?.isFile() ? send(res, 200, 'ok') : send(res, 503, 'Karaoke files unavailable');
+    }
     let path = decodeURIComponent(url.pathname);
     if (BLOCKED.some((re) => re.test(path))) return send(res, 404, 'Not found');
 
