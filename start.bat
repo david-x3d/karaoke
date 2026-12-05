@@ -65,6 +65,13 @@ function Stop-Karaoke {
 }
 
 function Find-Node {
+    foreach ($bundled in @(
+        (Join-Path $appDir 'tools\node\node.exe'),
+        (Join-Path $appDir 'node\node.exe'),
+        (Join-Path (Split-Path -Parent $appDir) 'windows-tools\node\node.exe')
+    )) {
+        if (Test-Path -LiteralPath $bundled) { return $bundled }
+    }
     $cmd = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     foreach ($dir in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
@@ -115,6 +122,14 @@ function Find-Browser {
 }
 
 function Get-Cloudflared {
+    foreach ($bundled in @(
+        (Join-Path $appDir 'tools\cloudflared.exe'),
+        (Join-Path $appDir 'tools\cloudflared-windows-amd64.exe'),
+        (Join-Path $appDir 'cloudflared.exe'),
+        (Join-Path (Split-Path -Parent $appDir) 'windows-tools\cloudflared-windows-amd64.exe')
+    )) {
+        if (Test-Path -LiteralPath $bundled) { return $bundled }
+    }
     $command = Get-Command cloudflared.exe -CommandType Application -ErrorAction SilentlyContinue
     if ($command) { return $command.Source }
 
