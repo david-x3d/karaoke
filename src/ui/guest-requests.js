@@ -3,6 +3,11 @@ import { getQueueRev, syncQueueFromServer } from '../core/persist.js';
 
 const endpoint = '/api/guest-host';
 const headers = { 'X-Karaoke': '1', 'Content-Type': 'application/json' };
+let activeGuestHost = true;
+
+export function isActiveGuestHost() {
+  return activeGuestHost;
+}
 
 function queueEntry(entry) {
   if (!entry?.track) return null;
@@ -83,9 +88,12 @@ export async function connectGuestRequests({ stage, store, search, add }) {
         signal: AbortSignal.timeout(4_000),
       });
       if (res.ok) {
-        const { jobs, queueRev } = await res.json();
+        const { jobs, queueRev, isOwner, lastGuestAdded } = await res.json();
+        if (typeof isOwner === 'boolean') activeGuestHost = isOwner;
         if (Number.isSafeInteger(queueRev) && queueRev > getQueueRev()) {
-          void syncQueueFromServer();
+          void syncQueueFromServer({
+            guestAdded: lastGuestAdded?.rev === queueRev ? lastGuestAdded : null,
+          });
         }
         for (const { id } of sent) results.delete(id);
         for (const job of jobs) {

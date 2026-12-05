@@ -106,6 +106,7 @@ const QUEUE_KEY = 'queue.v1';
 let storeCache = null;
 let writeChain = Promise.resolve();
 let queueRev = 1;
+let lastGuestAdded = null;
 const sseClients = new Set();
 
 function broadcastQueue({ rev, queue, sourceClientId = null, guestAdded = null }) {
@@ -181,10 +182,18 @@ async function addGuestSong(track, singer) {
   data[QUEUE_KEY] = next;
   queueRev++;
   const rev = queueRev;
+  const guestAdded = {
+    rev,
+    qid: entry.qid,
+    title: cleanTrack.title || '',
+    singer: entry.singer,
+    pos: next.upcoming.length,
+  };
+  lastGuestAdded = guestAdded;
   broadcastQueue({
     rev,
     queue: next,
-    guestAdded: { qid: entry.qid, title: cleanTrack.title || '', singer: entry.singer, pos: next.upcoming.length },
+    guestAdded,
   });
   await saveStore();
   return { queue: next, entry, rev };
@@ -205,11 +214,15 @@ async function storageApi(req, res) {
   if (!sameOrigin(req)) return send(res, 403, 'Forbidden');
   const data = await loadStore();
   if (req.method === 'GET') {
-    res.writeHead(200, {
+    const resHeaders = {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
       'X-Karaoke-Queue-Rev': String(queueRev),
-    });
+    };
+    if (lastGuestAdded && lastGuestAdded.rev === queueRev) {
+      resHeaders['X-Karaoke-Last-Guest'] = encodeURIComponent(JSON.stringify(lastGuestAdded));
+    }
+    res.writeHead(200, resHeaders);
     return res.end(JSON.stringify(data));
   }
   if (req.method === 'PATCH') {
@@ -274,7 +287,6 @@ async function eventsApi(req, res) {
   });
   sseClients.add(res);
   const cleanup = () => sseClients.delete(res);
-  req.on('close', cleanup);
   res.on('close', cleanup);
   res.write(`event: queue\ndata: ${JSON.stringify({ rev: queueRev, queue: data[QUEUE_KEY] || null, sourceClientId: null, guestAdded: null })}\n\n`);
 }
@@ -306,8 +318,8 @@ const server = createServer(async (req, res) => {
       if (req.method === 'POST') body = JSON.parse(await readBody(req, 512 * 1024));
       else if (req.method !== 'GET') return send(res, 405, 'Method not allowed');
       const data = body
-        ? { jobs: guests.exchange(body), queueRev }
-        : { url: guests.url, directUrl: guests.directUrl, image: guests.image, queueRev };
+        ? { jobs: guests.exchange(body), queueRev, isOwner: guests.isOwner(body.owner), lastGuestAdded }
+        : { url: guests.url, directUrl: guests.directUrl, image: guests.image, queueRev, lastGuestAdded };
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(data));
     }
@@ -339,7 +351,7 @@ const server = createServer(async (req, res) => {
     const body = await readFile(file);
     res.writeHead(200, {
       'Content-Type': TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
     });

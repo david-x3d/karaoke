@@ -18,7 +18,7 @@ import { createShell } from './ui/shell.js';
 import { createSearch } from './ui/search.js';
 import { createQueueView } from './ui/queue-view.js';
 import { createTransport } from './ui/transport.js';
-import { connectGuestRequests } from './ui/guest-requests.js';
+import { connectGuestRequests, isActiveGuestHost } from './ui/guest-requests.js';
 import { createStage } from './ui/stage.js';
 import { createInterstitial } from './ui/interstitial.js';
 import { createSetup } from './ui/setup.js';
@@ -41,13 +41,19 @@ store.subscribe((s) => s.player.volume, (v) => local.set('volume', v));
 store.subscribe((s) => s.prefs.lyricsScale, (v) => document.documentElement.style.setProperty('--lyrics-scale', v), { immediate: true });
 store.subscribe((s) => s.prefs.reduceMotion, (v) => document.documentElement.classList.toggle('reduce-motion', !!v), { immediate: true });
 /** Auto-start a QR guest request via the countdown interstitial when nothing is playing. */
+let pendingGuestCountdownQid = null;
 function maybeStartGuestCountdown(qid) {
-  if (typeof document !== 'undefined' && document.hidden) return false;
+  if (!isActiveGuestHost()) return false;
   const s = store.get();
   if (s.queue.current || s.player.track || s.ui.interstitial) return false;
+  if (s.auth.status === 'connecting') {
+    pendingGuestCountdownQid = qid;
+    return false;
+  }
   if (s.auth.status !== 'connected') return false;
   const entry = s.queue.upcoming[0] || s.queue.upcoming.find((e) => e.qid === qid);
   if (!entry) return false;
+  pendingGuestCountdownQid = null;
   return engine.startWithInterstitial(entry);
 }
 
@@ -59,6 +65,13 @@ initQueuePersistence({
 });
 store.subscribe((s) => s.queue.current, (cur) => {
   if (cur) engine.cancelInterstitial();
+});
+store.subscribe((s) => s.auth.status, (status) => {
+  if (status === 'connected' && pendingGuestCountdownQid) {
+    const qid = pendingGuestCountdownQid;
+    pendingGuestCountdownQid = null;
+    maybeStartGuestCountdown(qid);
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -260,5 +260,5 @@ export async function startGuestServer({ publicOrigin, port, readBody, language,
     server.once('error', reject);
     server.listen(port, '127.0.0.1', resolve);
   });
-  return { url, directUrl, image, exchange };
+  return { url, directUrl, image, exchange, isOwner: (owner) => typeof owner === 'string' && owner === exchangeOwner };
 }

@@ -15,6 +15,7 @@ const CLIENT_ID = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 
 const mem = new Map();           // fallback when localStorage is unavailable
 const dirty = new Map();         // key -> value|undefined (undefined = delete)
 const queueSyncListeners = new Set();
+const seenGuestQids = new Set();
 let flushTimer = null;
 let flushInFlight = null;
 let eventSource = null;
@@ -44,13 +45,21 @@ function notifyQueueSync(queue, meta) {
   }
 }
 
+function takeGuestAdded(guestAdded) {
+  if (!guestAdded?.qid) return null;
+  if (seenGuestQids.has(guestAdded.qid)) return null;
+  seenGuestQids.add(guestAdded.qid);
+  if (seenGuestQids.size > 200) seenGuestQids.delete(seenGuestQids.values().next().value);
+  return guestAdded;
+}
+
 function applyServerQueue(queue, { rev, guestAdded = null }) {
   if (Number.isSafeInteger(rev) && rev > queueRev) queueRev = rev;
   if (queue == null) lsRemove(QUEUE_KEY);
   else {
     try { lsSet(QUEUE_KEY, JSON.stringify(queue)); } catch { /* ignore */ }
   }
-  notifyQueueSync(queue, { rev: queueRev, guestAdded });
+  notifyQueueSync(queue, { rev: queueRev, guestAdded: takeGuestAdded(guestAdded) });
 }
 
 function ensureEventStream() {
@@ -61,7 +70,15 @@ function ensureEventStream() {
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
       const rev = Number(msg?.rev);
-      if (!Number.isSafeInteger(rev) || rev <= queueRev) return;
+      if (!Number.isSafeInteger(rev)) return;
+      if (rev < queueRev) return;
+      if (rev === queueRev) {
+        const freshGuest = takeGuestAdded(msg.guestAdded || null);
+        if (freshGuest && !dirty.has(QUEUE_KEY)) {
+          notifyQueueSync(msg.queue ?? local.get(QUEUE_KEY), { rev, guestAdded: freshGuest });
+        }
+        return;
+      }
       queueRev = rev;
       if (msg.sourceClientId && msg.sourceClientId === CLIENT_ID) return;
       if (dirty.has(QUEUE_KEY)) return;
@@ -167,16 +184,35 @@ export function subscribeQueueSync(fn) {
   };
 }
 
-export async function syncQueueFromServer() {
+export async function syncQueueFromServer({ guestAdded = null } = {}) {
   if (!serverOk || dirty.has(QUEUE_KEY) || flushInFlight) return false;
   try {
     const res = await fetch(SERVER, { headers: { 'X-Karaoke': '1' } });
     if (!res.ok) return false;
     const rev = readRevHeader(res);
-    if (!rev || rev <= queueRev || dirty.has(QUEUE_KEY)) return false;
+    if (!rev || dirty.has(QUEUE_KEY)) return false;
+    let resolvedGuest = guestAdded?.rev === rev ? guestAdded : null;
+    if (!resolvedGuest) {
+      const rawGuest = res.headers.get('X-Karaoke-Last-Guest');
+      if (rawGuest) {
+        try { resolvedGuest = JSON.parse(decodeURIComponent(rawGuest)); } catch { /* ignore */ }
+      }
+    }
+    if (rev < queueRev) return false;
+    if (rev === queueRev) {
+      const freshGuest = resolvedGuest?.rev === rev ? takeGuestAdded(resolvedGuest) : null;
+      if (freshGuest) {
+        notifyQueueSync(local.get(QUEUE_KEY), { rev, guestAdded: freshGuest });
+        return true;
+      }
+      return false;
+    }
     const all = await res.json();
     if (dirty.has(QUEUE_KEY)) return false;
-    applyServerQueue(all?.[QUEUE_KEY] ?? null, { rev, guestAdded: null });
+    applyServerQueue(all?.[QUEUE_KEY] ?? null, {
+      rev,
+      guestAdded: resolvedGuest?.rev === rev ? resolvedGuest : null,
+    });
     return true;
   } catch {
     return false;

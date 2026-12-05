@@ -331,6 +331,17 @@ test('client persist + queue serializes rapid deletes and applies SSE guest adds
     assert.deepEqual(store.get().queue.upcoming.map((e) => e.qid), ['q3', 'q4']);
     assert.deepEqual(guestToasts, [{ qid: 'q4', title: 'QR Song', singer: 'Max', pos: 2 }]);
 
+    // Verify syncQueueFromServer preserves guestAdded (e.g. if polling beats SSE) and deduplicates SSE
+    const addedEntry2 = { qid: 'q5', track: { key: 'spotify:5', provider: 'spotify', title: 'Poll First Song', artists: ['Guest2'] }, singer: 'Lea', addedAt: 5 };
+    serverQueue = { ...serverQueue, upcoming: [...serverQueue.upcoming, addedEntry2] };
+    serverRev++;
+    const guestMeta2 = { rev: serverRev, qid: 'q5', title: 'Poll First Song', singer: 'Lea', pos: 3 };
+    const synced = await persist.syncQueueFromServer({ guestAdded: guestMeta2 });
+    assert.equal(synced, true);
+    // Duplicate SSE for same qid must NOT fire onGuestAdded a second time
+    sseListener({ data: JSON.stringify({ rev: serverRev, queue: serverQueue, sourceClientId: null, guestAdded: guestMeta2 }) });
+    assert.equal(guestToasts.filter((g) => g.qid === 'q5').length, 1);
+
     // Starting interstitial from idle shows countdown and auto-plays after countdown expires
     const { engine } = await import('../src/playback/engine.js');
     const played = [];
