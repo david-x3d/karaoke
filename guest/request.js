@@ -28,6 +28,7 @@ const copy = german ? {
   queueLoading: 'Warteschlange wird geladen …',
   queueEmpty: 'Es stehen noch keine Songs an.',
   queueOffline: 'Die Warteschlange ist gerade nicht erreichbar.',
+  queueStale: 'Zuletzt bekannte Warteschlange. Die Bühne ist gerade nicht verbunden.',
   nowPlaying: 'Aktueller Song',
   requestedBy: (name) => name ? 'Gewünscht von ' + name : 'Ohne Namensangabe',
   more: (count) => '+ ' + count + (count === 1 ? ' weiterer Song' : ' weitere Songs'),
@@ -64,6 +65,7 @@ const copy = german ? {
   queueLoading: 'Loading the queue…',
   queueEmpty: 'No songs waiting yet.',
   queueOffline: 'The queue is currently unavailable.',
+  queueStale: 'Last known queue. The stage is currently disconnected.',
   nowPlaying: 'Current song',
   requestedBy: (name) => name ? 'Requested by ' + name : 'No name given',
   more: (count) => '+ ' + count + (count === 1 ? ' more song' : ' more songs'),
@@ -208,13 +210,13 @@ if (base) {
       if (document.hidden) return;
       const response = await fetch(base + 'queue', { signal: AbortSignal.timeout(6_000) });
       if (!response.ok) throw new Error();
-      const { current, upcoming, remaining } = await response.json();
-      const snapshot = JSON.stringify([current, upcoming, remaining]);
+      const { current, upcoming, remaining, stale } = await response.json();
+      const snapshot = JSON.stringify([current, upcoming, remaining, stale]);
       if (snapshot === previous) return;
       previous = snapshot;
       currentList.replaceChildren(...(current ? [queueRow(current, true)] : []));
       upcomingList.replaceChildren(...upcoming.map((track) => queueRow(track)));
-      queueStatus.textContent = !current && !upcoming.length ? copy.queueEmpty : '';
+      queueStatus.textContent = stale ? copy.queueStale : !current && !upcoming.length ? copy.queueEmpty : '';
       more.textContent = remaining ? copy.more(remaining) : '';
     } catch {
       queueStatus.textContent = copy.queueOffline;

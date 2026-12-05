@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 
 const TIMEOUT = 15_000;
 const MAX_PENDING = 20;
+const EMPTY_QUEUE = { current: null, upcoming: [], remaining: 0 };
 const GUEST_PAGE = new URL('https://david-x3d.github.io/karaoke-join/');
 const COVER_URL = /^https:\/\/i\.scdn\.co\/image\/[a-z0-9]+$/i;
 const ASSETS = {
@@ -117,8 +118,9 @@ export async function startGuestServer({ publicOrigin, port, readBody, language 
       if (requester && requester !== origin.origin && requester !== GUEST_PAGE.origin) {
         return json(res, 403, { error: 'openFromQr' });
       }
-      if (!queueView || Date.now() >= ownerUntil) return json(res, 503, { error: 'hostOffline' });
-      return json(res, 200, queueView);
+      const view = queueView || EMPTY_QUEUE;
+      const stale = Boolean(view.current || view.upcoming.length) && Date.now() >= ownerUntil;
+      return json(res, 200, { ...view, stale });
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'invalidRequest' });
     if ((requester !== origin.origin && requester !== GUEST_PAGE.origin) || req.headers['content-type'] !== 'application/json') {
