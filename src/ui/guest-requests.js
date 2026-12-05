@@ -43,7 +43,7 @@ export async function connectGuestRequests({ stage, store, search, add }) {
         return { id: job.id, ok: false };
       }
       if (job.kind === 'add') {
-        add(job.track, job.singer);
+        await add(job.track, job.singer);
         return { id: job.id, ok: true };
       }
       const tracks = await search(job.query, { signal: AbortSignal.timeout(8_000) });

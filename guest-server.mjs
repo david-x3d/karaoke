@@ -30,7 +30,22 @@ function publicQueueEntry(entry) {
   };
 }
 
-export async function startGuestServer({ publicOrigin, port, readBody, language }) {
+function publicQueueView(queue, mapEntry, total = queue.upcoming.length) {
+  const count = Number.isSafeInteger(total) ? total : queue.upcoming.length;
+  return {
+    current: mapEntry(queue.current),
+    upcoming: queue.upcoming.slice(0, 100).map(mapEntry).filter(Boolean),
+    remaining: Math.max(0, count - 100),
+  };
+}
+
+function storedQueueEntry(entry) {
+  if (!entry?.track) return null;
+  const { title, artists, artSmall, art } = entry.track;
+  return publicQueueEntry({ title, artists, cover: artSmall || art, singer: entry.singer });
+}
+
+export async function startGuestServer({ publicOrigin, port, readBody, language, readQueue }) {
   const origin = new URL(publicOrigin);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
     throw new Error('KARAOKE_GUEST_URL must be an HTTPS origin');
@@ -64,12 +79,7 @@ export async function startGuestServer({ publicOrigin, port, readBody, language 
     ownerUntil = now + TIMEOUT;
     hostReadyUntil = ready ? now + 5_000 : 0;
     if (Array.isArray(lineup?.upcoming)) {
-      const upcoming = lineup.upcoming.slice(0, 100).map(publicQueueEntry).filter(Boolean);
-      queueView = {
-        current: publicQueueEntry(lineup.current),
-        upcoming,
-        remaining: Number.isSafeInteger(lineup.total) ? Math.max(0, lineup.total - lineup.upcoming.length) : 0,
-      };
+      queueView = publicQueueView(lineup, publicQueueEntry, lineup.total);
     }
     for (const result of results || []) {
       const job = pending.get(result.id);
@@ -118,7 +128,10 @@ export async function startGuestServer({ publicOrigin, port, readBody, language 
       if (requester && requester !== origin.origin && requester !== GUEST_PAGE.origin) {
         return json(res, 403, { error: 'openFromQr' });
       }
-      const view = queueView || EMPTY_QUEUE;
+      const saved = await readQueue?.();
+      const view = Array.isArray(saved?.upcoming)
+        ? publicQueueView(saved, storedQueueEntry)
+        : queueView || EMPTY_QUEUE;
       const stale = Boolean(view.current || view.upcoming.length) && Date.now() >= ownerUntil;
       return json(res, 200, { ...view, stale, acceptingRequests: Date.now() < hostReadyUntil });
     }

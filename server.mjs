@@ -169,7 +169,13 @@ if (process.env.KARAOKE_GUEST_URL) {
   const port = Number(process.env.KARAOKE_GUEST_PORT || 8889);
   const index = await readFile(join(ROOT, 'index.html'), 'utf8');
   const language = process.env.KARAOKE_GUEST_LANG || index.match(/data-default-language="([a-z]+)"/)?.[1];
-  guests = await startGuestServer({ publicOrigin: process.env.KARAOKE_GUEST_URL, port, readBody, language });
+  guests = await startGuestServer({
+    publicOrigin: process.env.KARAOKE_GUEST_URL,
+    port,
+    readBody,
+    language,
+    readQueue: async () => (await loadStore())['queue.v1'],
+  });
   console.log(`  Karaoke guest requests: ${guests.url} (listener on 127.0.0.1:${port})`);
 }
 

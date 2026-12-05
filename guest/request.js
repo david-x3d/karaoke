@@ -164,6 +164,7 @@ function showTrack(track) {
       await request({ ticket: track.ticket, singer: singer.value });
       button.textContent = copy.added;
       status.textContent = copy.queued(track.title);
+      refreshQueue();
     } catch (error) {
       showError(error);
       button.disabled = false;
@@ -192,53 +193,59 @@ form.addEventListener('submit', async (event) => {
 });
 
 
+const queue = document.querySelector('#queue');
+const queueStatus = document.querySelector('#queue-status');
+const currentList = document.querySelector('#queue-current');
+const upcomingList = document.querySelector('#queue-upcoming');
+const more = document.querySelector('#queue-more');
+let previousQueue = '';
+let queueTimer;
+let queueLoading = false;
+
+function queueRow(track, current = false) {
+  return trackRow(track, [
+    current ? copy.nowPlaying : '',
+    track.artists.join(', '),
+    copy.requestedBy(track.singer),
+  ].filter(Boolean).join(' · '));
+}
+
+async function refreshQueue() {
+  if (queueLoading) return;
+  clearTimeout(queueTimer);
+  queueLoading = true;
+  try {
+    if (document.hidden) return;
+    const response = await fetch(base + 'queue', { signal: AbortSignal.timeout(6_000) });
+    if (response.status === 404) {
+      queueStatus.textContent = copy.sessionEnded;
+      availability.hidden = true;
+      previousQueue = '';
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const { current, upcoming, remaining, stale, acceptingRequests } = await response.json();
+    availability.textContent = copy.requestUnavailable;
+    availability.hidden = acceptingRequests !== false;
+    const snapshot = JSON.stringify([current, upcoming, remaining, stale]);
+    if (snapshot === previousQueue) return;
+    previousQueue = snapshot;
+    currentList.replaceChildren(...(current ? [queueRow(current, true)] : []));
+    upcomingList.replaceChildren(...upcoming.map((track) => queueRow(track)));
+    queueStatus.textContent = stale ? copy.queueStale : !current && !upcoming.length ? copy.queueEmpty : '';
+    more.textContent = remaining ? copy.more(remaining) : '';
+  } catch {
+    queueStatus.textContent = copy.queueOffline;
+    previousQueue = '';
+  } finally {
+    queueLoading = false;
+    queueTimer = setTimeout(refreshQueue, 3_000);
+  }
+}
+
 if (base) {
-  const queue = document.querySelector('#queue');
-  const queueStatus = document.querySelector('#queue-status');
-  const currentList = document.querySelector('#queue-current');
-  const upcomingList = document.querySelector('#queue-upcoming');
-  const more = document.querySelector('#queue-more');
   document.querySelector('#queue-title').textContent = copy.queueTitle;
   queueStatus.textContent = copy.queueLoading;
   queue.hidden = false;
-  let previous = '';
-
-  function queueRow(track, current = false) {
-    return trackRow(track, [
-      current ? copy.nowPlaying : '',
-      track.artists.join(', '),
-      copy.requestedBy(track.singer),
-    ].filter(Boolean).join(' · '));
-  }
-
-  async function refreshQueue() {
-    try {
-      if (document.hidden) return;
-      const response = await fetch(base + 'queue', { signal: AbortSignal.timeout(6_000) });
-      if (response.status === 404) {
-        queueStatus.textContent = copy.sessionEnded;
-        availability.hidden = true;
-        previous = '';
-        return;
-      }
-      if (!response.ok) throw new Error();
-      const { current, upcoming, remaining, stale, acceptingRequests } = await response.json();
-      availability.textContent = copy.requestUnavailable;
-      availability.hidden = acceptingRequests !== false;
-      const snapshot = JSON.stringify([current, upcoming, remaining, stale]);
-      if (snapshot === previous) return;
-      previous = snapshot;
-      currentList.replaceChildren(...(current ? [queueRow(current, true)] : []));
-      upcomingList.replaceChildren(...upcoming.map((track) => queueRow(track)));
-      queueStatus.textContent = stale ? copy.queueStale : !current && !upcoming.length ? copy.queueEmpty : '';
-      more.textContent = remaining ? copy.more(remaining) : '';
-    } catch {
-      queueStatus.textContent = copy.queueOffline;
-      previous = '';
-    } finally {
-      setTimeout(refreshQueue, 3_000);
-    }
-  }
-
   refreshQueue();
 }

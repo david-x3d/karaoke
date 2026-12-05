@@ -1,7 +1,7 @@
 // App bootstrap & wiring. Owns the `actions` object every UI module receives.
 import { store, DEFAULT_PREFS } from './core/store.js';
 import { bus } from './core/bus.js';
-import { local, hydrate } from './core/persist.js';
+import { local, hydrate, flushStorage } from './core/persist.js';
 import { t, applyDocumentLang } from './core/i18n.js';
 import { queue, initQueuePersistence } from './queue/queue.js';
 import { engine } from './playback/engine.js';
@@ -366,7 +366,12 @@ connectGuestRequests({
   stage: $('#stage'),
   store,
   search: actions.searchTracks,
-  add: (track, singer) => queue.add(track, { singer }),
+  add: async (track, singer) => {
+    queue.add(track, { singer });
+    await flushStorage();
+    const pos = store.get().queue.upcoming.length;
+    toast(t('main.addedAt', { title: track.title, pos }), 'success');
+  },
 }).catch((error) => console.warn('[guest requests]', error));
 initAuth();
 checkApple();
