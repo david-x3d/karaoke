@@ -4,6 +4,7 @@ const form = document.querySelector('#search');
 const searchButton = form.querySelector('button');
 const status = document.querySelector('#status');
 const results = document.querySelector('#results');
+const availability = document.querySelector('#request-availability');
 
 const invite = location.hash.slice(1).match(/^([a-z0-9.-]+(?::[0-9]+)?)(\/join\/[\w-]{16}\/)(?:\?lang=(de))?$/i);
 const direct = /^\/join\/[\w-]{16}\/$/.test(location.pathname);
@@ -28,6 +29,8 @@ const copy = german ? {
   queueLoading: 'Warteschlange wird geladen …',
   queueEmpty: 'Es stehen noch keine Songs an.',
   queueOffline: 'Die Warteschlange ist gerade nicht erreichbar.',
+  requestUnavailable: 'Songwünsche sind verfügbar, sobald Karaoke am PC geöffnet und Spotify verbunden ist.',
+  sessionEnded: 'Diese Karaoke-Sitzung ist vorbei. Scanne den aktuellen QR-Code auf der Bühne.',
   queueStale: 'Zuletzt bekannte Warteschlange. Die Bühne ist gerade nicht verbunden.',
   nowPlaying: 'Aktueller Song',
   requestedBy: (name) => name ? 'Gewünscht von ' + name : 'Ohne Namensangabe',
@@ -65,6 +68,8 @@ const copy = german ? {
   queueLoading: 'Loading the queue…',
   queueEmpty: 'No songs waiting yet.',
   queueOffline: 'The queue is currently unavailable.',
+  requestUnavailable: 'Song requests open when the host opens Karaoke and connects Spotify.',
+  sessionEnded: 'This karaoke session has ended. Scan the current QR code on the stage.',
   queueStale: 'Last known queue. The stage is currently disconnected.',
   nowPlaying: 'Current song',
   requestedBy: (name) => name ? 'Requested by ' + name : 'No name given',
@@ -107,6 +112,7 @@ async function request(data) {
     body: JSON.stringify(data),
   });
   const reply = await res.json();
+  if (res.status === 404) throw new Error(copy.sessionEnded);
   if (!res.ok) throw new Error(copy.errors[reply.error] || copy.errors.hostFailed);
   return reply;
 }
@@ -209,8 +215,16 @@ if (base) {
     try {
       if (document.hidden) return;
       const response = await fetch(base + 'queue', { signal: AbortSignal.timeout(6_000) });
+      if (response.status === 404) {
+        queueStatus.textContent = copy.sessionEnded;
+        availability.hidden = true;
+        previous = '';
+        return;
+      }
       if (!response.ok) throw new Error();
-      const { current, upcoming, remaining, stale } = await response.json();
+      const { current, upcoming, remaining, stale, acceptingRequests } = await response.json();
+      availability.textContent = copy.requestUnavailable;
+      availability.hidden = acceptingRequests !== false;
       const snapshot = JSON.stringify([current, upcoming, remaining, stale]);
       if (snapshot === previous) return;
       previous = snapshot;

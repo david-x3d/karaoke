@@ -120,7 +120,7 @@ export async function startGuestServer({ publicOrigin, port, readBody, language 
       }
       const view = queueView || EMPTY_QUEUE;
       const stale = Boolean(view.current || view.upcoming.length) && Date.now() >= ownerUntil;
-      return json(res, 200, { ...view, stale });
+      return json(res, 200, { ...view, stale, acceptingRequests: Date.now() < hostReadyUntil });
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'invalidRequest' });
     if ((requester !== origin.origin && requester !== GUEST_PAGE.origin) || req.headers['content-type'] !== 'application/json') {
