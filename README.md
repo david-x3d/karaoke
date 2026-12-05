@@ -116,7 +116,7 @@ index.html ─ src/main.js            wiring + actions
             ├─ lyrics/              TTML / LRC / Enhanced-LRC parsers, providers, matching, resolver + cache
             ├─ ui/                  lyrics renderer, ambient background, search, queue, transport, stage mode
             └─ core/                store, event bus, persistence, strings
-server.mjs                          static files + storage API + Apple Music proxy (zero dependencies)
+server.mjs                          host server for static files, storage and Apple Music lyrics
 ```
 
 The lyrics renderer reads the playback position from a clock that interpolates between player reports.
@@ -139,3 +139,26 @@ node server.mjs              # then open /dev/lyrics-demo.html or /dev/ui-demo.h
 
 Spotify's Developer Policy restricts commercial use and syncing recordings with visual content.
 This project is meant for personal use at home. Lyrics remain the property of their rights holders.
+
+## Phone song requests
+
+Guests can scan the stage QR from mobile data or another Wi-Fi network. They enter their name, search Spotify, and add a song to the end of the karaoke queue. Keep the host tab open and connected to Spotify. If the stage is idle, start the next song from the queue.
+
+1. Run `npm ci`.
+2. Point a public HTTPS tunnel at the guest listener on `http://127.0.0.1:8889`. For a temporary session, run `cloudflared tunnel --url http://127.0.0.1:8889` and copy the HTTPS origin it prints. See the [Cloudflare Quick Tunnel instructions](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+3. Start Karaoke with that origin. Restart any existing Karaoke server first. On macOS or Linux, run:
+
+   ```sh
+   KARAOKE_GUEST_URL=https://your-tunnel.example npm start
+   ```
+
+   On Windows PowerShell, run:
+
+   ```powershell
+   $env:KARAOKE_GUEST_URL = 'https://your-tunnel.example'
+   npm start
+   ```
+
+4. Open `http://127.0.0.1:8888` on the host. The request QR appears beside the lyrics, including in fullscreen. Set `KARAOKE_GUEST_PORT` if you need a different guest port and point the tunnel at that port.
+
+Only the guest page and its song request endpoint are available on the guest listener. The QR link changes when the Karaoke server restarts. Stop the tunnel when the session is over.

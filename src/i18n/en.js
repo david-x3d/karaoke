@@ -6,6 +6,7 @@ export default {
   'language.locale': 'en-US',
 
   'app.title': 'Karaoke',
+  'guest.scan': 'Scan to request a song',
 
   'common.undo': 'Undo',
   'common.remove': 'Remove',

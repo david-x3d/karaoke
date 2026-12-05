@@ -18,6 +18,7 @@ import { createShell } from './ui/shell.js';
 import { createSearch } from './ui/search.js';
 import { createQueueView } from './ui/queue-view.js';
 import { createTransport } from './ui/transport.js';
+import { connectGuestRequests } from './ui/guest-requests.js';
 import { createStage } from './ui/stage.js';
 import { createInterstitial } from './ui/interstitial.js';
 import { createSetup } from './ui/setup.js';
@@ -361,5 +362,11 @@ function mount() {
 }
 
 mount();
+connectGuestRequests({
+  stage: $('#stage'),
+  store,
+  search: actions.searchTracks,
+  add: (track, singer) => queue.add(track, { singer }),
+}).catch((error) => console.warn('[guest requests]', error));
 initAuth();
 checkApple();

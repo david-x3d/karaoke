@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency static server for the karaoke app.
+// Host server for the karaoke app. Phone requests use a separate listener.
 // Spotify only accepts loopback *IP* redirect URIs, so we bind to 127.0.0.1.
 //   node server.mjs            -> http://127.0.0.1:8888
 //   PORT=9000 node server.mjs
@@ -163,9 +163,27 @@ async function storageApi(req, res) {
   send(res, 405, 'Method not allowed');
 }
 
+let guests;
+if (process.env.KARAOKE_GUEST_URL) {
+  const { startGuestServer } = await import('./guest-server.mjs');
+  const port = Number(process.env.KARAOKE_GUEST_PORT || 8889);
+  guests = await startGuestServer({ publicOrigin: process.env.KARAOKE_GUEST_URL, port, readBody });
+  console.log(`  Karaoke guest requests: ${guests.url} (listener on 127.0.0.1:${port})`);
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || HOST}`);
+    if (url.pathname === '/api/guest-host') {
+      if (!sameOrigin(req)) return send(res, 403, 'Forbidden');
+      if (!guests) return send(res, 404, 'Guest requests are disabled');
+      let body;
+      if (req.method === 'POST') body = JSON.parse(await readBody(req, 512 * 1024));
+      else if (req.method !== 'GET') return send(res, 405, 'Method not allowed');
+      const data = body ? { jobs: guests.exchange(body) } : { url: guests.url, image: guests.image };
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(data));
+    }
     if (url.pathname === '/api/storage') return storageApi(req, res);
     if (url.pathname.startsWith('/api/apple/')) return appleProxy(req, res, url);
     if (url.pathname === '/api/health') return send(res, 200, 'ok');

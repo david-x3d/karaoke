@@ -2754,3 +2754,36 @@ body.is-idle #toasts {
     grid-template-columns: 1fr;
   }
 }
+
+/* Reserve a narrow rail beside the lyrics in normal and fullscreen mode. */
+#stage.has-guest-qr {
+  --guest-qr-size: clamp(5rem, 11vw, 9rem);
+  --guest-qr-gap: clamp(.5rem, 2vw, 2rem);
+}
+
+#stage.has-guest-qr #lyrics {
+  right: calc(var(--guest-qr-size) + var(--guest-qr-gap));
+}
+
+.guest-qr {
+  position: absolute;
+  z-index: 2;
+  right: var(--guest-qr-gap);
+  top: 50%;
+  translate: 0 -50%;
+  width: var(--guest-qr-size);
+  display: grid;
+  gap: .45rem;
+  color: var(--ink);
+  text-align: center;
+  font: 600 clamp(.7rem, 1.15vw, .875rem)/1.25 var(--font-ui);
+  text-decoration: none;
+}
+
+.guest-qr img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: .55rem;
+  image-rendering: pixelated;
+}
