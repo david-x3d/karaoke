@@ -3,6 +3,13 @@ import { t } from '../core/i18n.js';
 const endpoint = '/api/guest-host';
 const headers = { 'X-Karaoke': '1', 'Content-Type': 'application/json' };
 
+function queueEntry(entry) {
+  if (!entry?.track) return null;
+  const { title, artists, artSmall, art } = entry.track;
+  const image = artSmall || art;
+  return { title, artists, cover: image?.startsWith('https://i.scdn.co/image/') ? image : null, singer: entry.singer };
+}
+
 export function showGuestQr(stage, { url, image }) {
   const link = document.createElement('a');
   link.className = 'guest-qr';
@@ -49,10 +56,16 @@ export async function connectGuestRequests({ stage, store, search, add }) {
   async function poll() {
     try {
       const sent = [...results.values()];
+      const { auth, queue } = store.get();
+      const lineup = {
+        current: queueEntry(queue.current),
+        upcoming: queue.upcoming.slice(0, 100).map(queueEntry),
+        total: queue.upcoming.length,
+      };
       const res = await fetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ owner, ready: store.get().auth.status === 'connected', results: sent }),
+        body: JSON.stringify({ owner, ready: auth.status === 'connected', results: sent, lineup }),
         signal: AbortSignal.timeout(4_000),
       });
       if (res.ok) {

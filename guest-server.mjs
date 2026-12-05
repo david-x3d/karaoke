@@ -17,6 +17,18 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
+function publicQueueEntry(entry) {
+  if (typeof entry?.title !== 'string') return null;
+  return {
+    title: entry.title.slice(0, 300),
+    artists: Array.isArray(entry.artists)
+      ? entry.artists.filter((name) => typeof name === 'string').slice(0, 10).map((name) => name.slice(0, 120))
+      : [],
+    cover: typeof entry.cover === 'string' && COVER_URL.test(entry.cover) ? entry.cover : null,
+    singer: typeof entry.singer === 'string' ? entry.singer.slice(0, 60) : '',
+  };
+}
+
 export async function startGuestServer({ publicOrigin, port, readBody, language }) {
   const origin = new URL(publicOrigin);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
@@ -37,17 +49,27 @@ export async function startGuestServer({ publicOrigin, port, readBody, language 
   const pending = new Map();
   const selections = new Map();
   let hostReadyUntil = 0;
+  let queueView = null;
   let exchangeOwner = null;
   let ownerUntil = 0;
   let searchBudget = 24;
   let lastRefill = Date.now();
 
-  function exchange({ owner, ready, results }) {
+  function exchange({ owner, ready, results, lineup }) {
     const now = Date.now();
     if (typeof owner !== 'string' || (exchangeOwner !== owner && now < ownerUntil)) return [];
+    if (exchangeOwner !== owner) queueView = null;
     exchangeOwner = owner;
     ownerUntil = now + TIMEOUT;
     hostReadyUntil = ready ? now + 5_000 : 0;
+    if (Array.isArray(lineup?.upcoming)) {
+      const upcoming = lineup.upcoming.slice(0, 100).map(publicQueueEntry).filter(Boolean);
+      queueView = {
+        current: publicQueueEntry(lineup.current),
+        upcoming,
+        remaining: Number.isSafeInteger(lineup.total) ? Math.max(0, lineup.total - lineup.upcoming.length) : 0,
+      };
+    }
     for (const result of results || []) {
       const job = pending.get(result.id);
       if (!job) continue;
@@ -80,15 +102,23 @@ export async function startGuestServer({ publicOrigin, port, readBody, language 
       res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(req.method === 'HEAD' ? undefined : body);
     }
-    if (route !== 'api') return json(res, 404, { error: 'notFound' });
+    if (route !== 'api' && route !== 'queue') return json(res, 404, { error: 'notFound' });
     const requester = req.headers.origin;
     if (requester === GUEST_PAGE.origin) {
       res.setHeader('Access-Control-Allow-Origin', GUEST_PAGE.origin);
       res.setHeader('Vary', 'Origin');
-      if (req.method === 'OPTIONS' && req.headers['access-control-request-method'] === 'POST') {
+      if (route === 'api' && req.method === 'OPTIONS' && req.headers['access-control-request-method'] === 'POST') {
         res.writeHead(204, { 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
         return res.end();
       }
+    }
+    if (route === 'queue') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'invalidRequest' });
+      if (requester && requester !== origin.origin && requester !== GUEST_PAGE.origin) {
+        return json(res, 403, { error: 'openFromQr' });
+      }
+      if (!queueView || Date.now() >= ownerUntil) return json(res, 503, { error: 'hostOffline' });
+      return json(res, 200, queueView);
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'invalidRequest' });
     if ((requester !== origin.origin && requester !== GUEST_PAGE.origin) || req.headers['content-type'] !== 'application/json') {

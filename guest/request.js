@@ -7,7 +7,8 @@ const results = document.querySelector('#results');
 
 const invite = location.hash.slice(1).match(/^([a-z0-9.-]+(?::[0-9]+)?)(\/join\/[\w-]{16}\/)(?:\?lang=(de))?$/i);
 const direct = /^\/join\/[\w-]{16}\/$/.test(location.pathname);
-const endpoint = invite ? 'https://' + invite[1] + invite[2] + 'api' : direct ? 'api' : null;
+const base = invite ? 'https://' + invite[1] + invite[2] : direct ? './' : null;
+const endpoint = base ? base + 'api' : null;
 const german = invite?.[3] === 'de' || document.documentElement.lang === 'de' || /^de(?:-|$)/i.test(navigator.language);
 const copy = german ? {
   heading: 'Song wünschen',
@@ -23,6 +24,13 @@ const copy = german ? {
   adding: (title) => title + ' wird hinzugefügt …',
   added: 'Hinzugefügt',
   queued: (title) => title + ' steht jetzt in der Warteschlange.',
+  queueTitle: 'Live-Warteschlange',
+  queueLoading: 'Warteschlange wird geladen …',
+  queueEmpty: 'Es stehen noch keine Songs an.',
+  queueOffline: 'Die Warteschlange ist gerade nicht erreichbar.',
+  nowPlaying: 'Aktueller Song',
+  requestedBy: (name) => name ? 'Gewünscht von ' + name : 'Ohne Namensangabe',
+  more: (count) => '+ ' + count + (count === 1 ? ' weiterer Song' : ' weitere Songs'),
   offline: 'Karaoke ist gerade nicht erreichbar. Prüfe deine Verbindung.',
   errors: {
     hostFailed: 'Der Host konnte den Wunsch gerade nicht bearbeiten. Versuch es gleich noch einmal.',
@@ -52,6 +60,13 @@ const copy = german ? {
   adding: (title) => 'Adding ' + title + '…',
   added: 'Added',
   queued: (title) => title + ' was added to the queue.',
+  queueTitle: 'Live queue',
+  queueLoading: 'Loading the queue…',
+  queueEmpty: 'No songs waiting yet.',
+  queueOffline: 'The queue is currently unavailable.',
+  nowPlaying: 'Current song',
+  requestedBy: (name) => name ? 'Requested by ' + name : 'No name given',
+  more: (count) => '+ ' + count + (count === 1 ? ' more song' : ' more songs'),
   offline: 'Could not reach Karaoke. Check your connection and try again.',
   errors: {
     hostFailed: 'The host could not complete the request. Try again shortly.',
@@ -100,15 +115,12 @@ function showError(error) {
     : error.message;
 }
 
-function showTrack(track) {
+function trackRow(track, description) {
   const item = document.createElement('li');
   const title = document.createElement('strong');
-  const artists = document.createElement('span');
-  const button = document.createElement('button');
+  const metadata = document.createElement('span');
   title.textContent = track.title;
-  artists.textContent = track.artists.join(', ');
-  button.textContent = copy.add;
-  button.setAttribute('aria-label', copy.addLabel(track.title));
+  metadata.textContent = description;
   const cover = document.createElement('span');
   cover.className = 'cover';
   cover.setAttribute('aria-hidden', 'true');
@@ -120,7 +132,16 @@ function showTrack(track) {
     image.addEventListener('error', () => image.remove(), { once: true });
     cover.append(image);
   }
-  item.append(cover, title, artists, button);
+  item.append(cover, title, metadata);
+  return item;
+}
+
+function showTrack(track) {
+  const item = trackRow(track, track.artists.join(', '));
+  const button = document.createElement('button');
+  button.textContent = copy.add;
+  button.setAttribute('aria-label', copy.addLabel(track.title));
+  item.append(button);
   results.append(item);
 
   button.addEventListener('click', async () => {
@@ -161,3 +182,47 @@ form.addEventListener('submit', async (event) => {
     searchButton.disabled = false;
   }
 });
+
+
+if (base) {
+  const queue = document.querySelector('#queue');
+  const queueStatus = document.querySelector('#queue-status');
+  const currentList = document.querySelector('#queue-current');
+  const upcomingList = document.querySelector('#queue-upcoming');
+  const more = document.querySelector('#queue-more');
+  document.querySelector('#queue-title').textContent = copy.queueTitle;
+  queueStatus.textContent = copy.queueLoading;
+  queue.hidden = false;
+  let previous = '';
+
+  function queueRow(track, current = false) {
+    return trackRow(track, [
+      current ? copy.nowPlaying : '',
+      track.artists.join(', '),
+      copy.requestedBy(track.singer),
+    ].filter(Boolean).join(' · '));
+  }
+
+  async function refreshQueue() {
+    try {
+      if (document.hidden) return;
+      const response = await fetch(base + 'queue', { signal: AbortSignal.timeout(6_000) });
+      if (!response.ok) throw new Error();
+      const { current, upcoming, remaining } = await response.json();
+      const snapshot = JSON.stringify([current, upcoming, remaining]);
+      if (snapshot === previous) return;
+      previous = snapshot;
+      currentList.replaceChildren(...(current ? [queueRow(current, true)] : []));
+      upcomingList.replaceChildren(...upcoming.map((track) => queueRow(track)));
+      queueStatus.textContent = !current && !upcoming.length ? copy.queueEmpty : '';
+      more.textContent = remaining ? copy.more(remaining) : '';
+    } catch {
+      queueStatus.textContent = copy.queueOffline;
+      previous = '';
+    } finally {
+      setTimeout(refreshQueue, 3_000);
+    }
+  }
+
+  refreshQueue();
+}
