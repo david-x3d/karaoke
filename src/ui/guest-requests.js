@@ -1,0 +1,77 @@
+import { t } from '../core/i18n.js';
+
+const endpoint = '/api/guest-host';
+const headers = { 'X-Karaoke': '1', 'Content-Type': 'application/json' };
+
+export function showGuestQr(stage, { url, image }) {
+  const link = document.createElement('a');
+  link.className = 'guest-qr';
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  const qr = document.createElement('img');
+  qr.src = image;
+  qr.alt = '';
+  const label = document.createElement('span');
+  label.textContent = t('guest.scan');
+  link.append(qr, label);
+  stage.append(link);
+  stage.classList.add('has-guest-qr');
+}
+
+export async function connectGuestRequests({ stage, store, search, add }) {
+  const config = await fetch(endpoint, { headers });
+  if (!config.ok) return;
+  const { url, image } = await config.json();
+  if (!url || !image) return;
+  showGuestQr(stage, { url, image });
+
+  const owner = crypto.randomUUID();
+  const active = new Set();
+  const results = new Map();
+
+  async function complete(job) {
+    try {
+      if (Date.now() >= job.deadline || store.get().auth.status !== 'connected') {
+        return { id: job.id, ok: false };
+      }
+      if (job.kind === 'add') {
+        add(job.track, job.singer);
+        return { id: job.id, ok: true };
+      }
+      const tracks = await search(job.query, { signal: AbortSignal.timeout(8_000) });
+      return { id: job.id, ok: true, tracks };
+    } catch {
+      return { id: job.id, ok: false };
+    }
+  }
+
+  async function poll() {
+    try {
+      const sent = [...results.values()];
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ owner, ready: store.get().auth.status === 'connected', results: sent }),
+        signal: AbortSignal.timeout(4_000),
+      });
+      if (res.ok) {
+        const { jobs } = await res.json();
+        for (const { id } of sent) results.delete(id);
+        for (const job of jobs) {
+          if (active.has(job.id) || results.has(job.id)) continue;
+          active.add(job.id);
+          complete(job).then((result) => {
+            results.set(job.id, result);
+            active.delete(job.id);
+          });
+        }
+      }
+    } catch {
+      // Keep results until acknowledged so a lost response does not repeat an add.
+    }
+    setTimeout(poll, 750);
+  }
+
+  poll();
+}

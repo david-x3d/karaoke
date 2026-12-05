@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100d17">
+  <title>Request a song · Karaoke</title>
+  <link rel="stylesheet" href="request.css">
+  <script src="request.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1 id="heading">Request a song</h1>
+    <label for="singer" id="singer-label">Your name</label>
+    <input id="singer" name="singer" autocomplete="given-name" maxlength="60" required>
+    <form id="search">
+      <label for="query" id="query-label">Find a song</label>
+      <div class="search">
+        <input id="query" type="search" placeholder="Song title or artist" minlength="2" maxlength="100" required>
+        <button type="submit">Search</button>
+      </div>
+    </form>
+    <p id="status" role="status"></p>
+    <ul id="results"></ul>
+  </main>
+</body>
+</html>

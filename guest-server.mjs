@@ -1,0 +1,135 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+
+const TIMEOUT = 15_000;
+const MAX_PENDING = 20;
+const ASSETS = {
+  '': ['request.html', 'text/html'],
+  'request.js': ['request.js', 'text/javascript'],
+  'request.css': ['request.css', 'text/css'],
+};
+
+function json(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(value));
+}
+
+export async function startGuestServer({ publicOrigin, port, readBody }) {
+  const origin = new URL(publicOrigin);
+  if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
+    throw new Error('KARAOKE_GUEST_URL must be an HTTPS origin');
+  }
+
+  const prefix = '/join/' + randomBytes(12).toString('base64url') + '/';
+  const url = new URL(prefix, origin).href;
+  const { default: qr } = await import('qrcode');
+  const image = await qr.toDataURL(url, { errorCorrectionLevel: 'M', width: 360 });
+  const assets = new Map(await Promise.all(Object.entries(ASSETS).map(async ([route, [file, type]]) => [
+    route, [await readFile(new URL('./guest/' + file, import.meta.url)), type],
+  ])));
+  const pending = new Map();
+  const selections = new Map();
+  let hostReadyUntil = 0;
+  let exchangeOwner = null;
+  let ownerUntil = 0;
+  let searchBudget = 24;
+  let lastRefill = Date.now();
+
+  function exchange({ owner, ready, results }) {
+    const now = Date.now();
+    if (typeof owner !== 'string' || (exchangeOwner !== owner && now < ownerUntil)) return [];
+    exchangeOwner = owner;
+    ownerUntil = now + TIMEOUT;
+    hostReadyUntil = ready ? now + 5_000 : 0;
+    for (const result of results || []) {
+      const job = pending.get(result.id);
+      if (!job) continue;
+      if (result.ok && job.kind === 'search') {
+        const tracks = result.tracks.filter((track) => track?.provider === 'spotify' && track.playable !== false).map((track) => {
+          const ticket = randomUUID();
+          selections.set(ticket, { track, expires: now + 10 * 60_000 });
+          if (selections.size > 2000) selections.delete(selections.keys().next().value);
+          return { ticket, title: track.title, artists: track.artists };
+        });
+        job.finish(200, { tracks });
+      } else if (result.ok) {
+        job.finish(200, { ok: true });
+      } else {
+        job.finish(503, { error: 'hostFailed' });
+      }
+    }
+    return [...pending.values()].map(({ finish, ...job }) => job);
+  }
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+    const pathname = req.url.split('?')[0];
+    const route = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : null;
+    if (assets.has(route) && (req.method === 'GET' || req.method === 'HEAD')) {
+      const [body, type] = assets.get(route);
+      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    }
+    if (route !== 'api' || req.method !== 'POST') return json(res, 404, { error: 'notFound' });
+    if (req.headers.origin !== origin.origin || req.headers['content-type'] !== 'application/json') {
+      return json(res, 403, { error: 'openFromQr' });
+    }
+
+    let data;
+    try { data = JSON.parse(await readBody(req, 2048)); } catch {
+      return json(res, 400, { error: 'invalidRequest' });
+    }
+
+    const now = Date.now();
+    if (now >= hostReadyUntil) return json(res, 503, { error: 'hostOffline' });
+    if (pending.size >= MAX_PENDING) return json(res, 429, { error: 'busy' });
+
+    let job;
+    let selection;
+    if (typeof data?.query === 'string') {
+      const query = data.query.trim();
+      if (query.length < 2 || query.length > 100) return json(res, 400, { error: 'queryLength' });
+      searchBudget = Math.min(24, searchBudget + (now - lastRefill) / 1000);
+      lastRefill = now;
+      if (searchBudget < 1) return json(res, 429, { error: 'searchBusy' });
+      searchBudget--;
+      job = { kind: 'search', query };
+    } else {
+      const singer = typeof data?.singer === 'string' ? data.singer.trim() : '';
+      selection = selections.get(data?.ticket);
+      if (!singer || singer.length > 60 || !selection || now >= selection.expires) {
+        return json(res, 400, { error: 'invalidSelection' });
+      }
+      if (selection.queued) {
+        return singer === selection.queued
+          ? json(res, 200, { ok: true })
+          : json(res, 409, { error: 'otherSinger' });
+      }
+      if (selection.pending) return json(res, 409, { error: 'addingAlready' });
+      selection.pending = true;
+      job = { kind: 'add', singer, track: selection.track };
+    }
+
+    const id = randomUUID();
+    const finish = (status, result) => {
+      clearTimeout(timer);
+      pending.delete(id);
+      if (selection) {
+        selection.pending = false;
+        if (status === 200) selection.queued = job.singer;
+      }
+      json(res, status, result);
+    };
+    const timer = setTimeout(() => finish(504, { error: 'timeout' }), TIMEOUT);
+    pending.set(id, { ...job, id, deadline: now + TIMEOUT, finish });
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  return { url, image, exchange };
+}

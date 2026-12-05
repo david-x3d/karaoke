@@ -26,7 +26,9 @@ export function detectLang(browserLang = globalThis.navigator?.language) {
 export function getLang() {
   if (override) return override;
   const saved = local.get(STORAGE_KEY);
-  return isSupported(saved) ? saved : detectLang();
+  if (isSupported(saved)) return saved;
+  const pageDefault = globalThis.document?.documentElement.dataset.defaultLanguage;
+  return isSupported(pageDefault) ? pageDefault : detectLang();
 }
 
 export function applyDocumentLang() {
